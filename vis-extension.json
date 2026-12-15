@@ -1,4 +1,100 @@
 {
+  "$defs": {
+    "sdk_1_0": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_1_1": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_1_0"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_1_2"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_1_2": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    }
+  },
   "alias": "rs",
   "category": "tools",
   "contract_version": 2,
@@ -6,6 +102,209 @@
   "groups": [
     {
       "methods": [
+        {
+          "activity": {
+            "label": "Format Rust code",
+            "presenter": "format"
+          },
+          "doc": "Format Rust source or one path with rustfmt. Preview by default; set is_written only for a path.",
+          "id": "format_code",
+          "parameters": [
+            {
+              "default": "",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Rust edition, defaults to 2024.",
+              "name": "edition",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Rewrite the named file only if it differs.",
+              "name": "is_written",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "One Rust file relative to cwd, instead of source.",
+              "name": "path",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": null,
+              "doc": "A Rust source file as text. Never written to disk.",
+              "name": "source",
+              "required": false,
+              "type": [
+                "null",
+                "string"
+              ]
+            }
+          ],
+          "result": {
+            "description": "What formatting changed.",
+            "properties": {
+              "changed": {
+                "description": "Files whose contents were rewritten.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "chosen_by": {
+                "default": "",
+                "description": "Who chose the command: project, global, or preset:<name>.",
+                "type": "string"
+              },
+              "command": {
+                "default": [],
+                "description": "Command that ran, as argv; empty when the tool does not say.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "is_written": {
+                "default": false,
+                "description": "Whether the files on disk were rewritten.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "lines_added": {
+                "default": 0,
+                "description": "Lines formatting added, over every file or the source string.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "lines_removed": {
+                "default": 0,
+                "description": "Lines formatting removed; a changed line counts as removed and added.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "default": "",
+                "description": "Formatted text when a source string was formatted.",
+                "type": "string"
+              },
+              "unchanged": {
+                "description": "Files that were already formatted.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "language",
+              "changed",
+              "unchanged",
+              "source",
+              "is_written",
+              "lines_added",
+              "lines_removed",
+              "command",
+              "chosen_by"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Lint Rust code",
+            "presenter": "lint"
+          },
+          "doc": "Run cargo clippy without linting dependencies. Pass package to focus on a single crate.",
+          "id": "lint_code",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Crate or workspace directory.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Select a single package instead of Cargo's default members.",
+              "name": "package",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "What a linter found.",
+            "properties": {
+              "chosen_by": {
+                "default": "",
+                "type": "string"
+              },
+              "command": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "diagnostics": {
+                "description": "The findings, in file order.",
+                "items": {
+                  "$ref": "#/$defs/sdk_1_1"
+                },
+                "type": "array"
+              },
+              "errors": {
+                "description": "Findings at error level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "files": {
+                "description": "Number of files the linter read.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "is_clean": {
+                "description": "Whether the linter reported nothing at all.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "warnings": {
+                "description": "Findings at warning level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "files",
+              "errors",
+              "warnings",
+              "diagnostics",
+              "is_clean",
+              "command",
+              "chosen_by"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
         {
           "activity": {
             "label": "Evaluate in Rust REPL",

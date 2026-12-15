@@ -56,8 +56,8 @@ pub const DEFAULT_IDLE_S: u64 = 900;
 /// Longest a start waits for the driver's first ping: the first eval compiles
 /// the project's dependencies.
 const STARTUP_LIMIT: Duration = Duration::from_secs(600);
-/// How long an idle driver may take to answer one step.
-const POLL: Duration = Duration::from_millis(100);
+/// Back off while Cargo compiles dependencies.
+const SLOW_POLL: Duration = Duration::from_millis(100);
 /// How long interrupted code may take to stop before the REPL counts as busy.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 /// How long a ping may take when only the status is asked for.
@@ -253,8 +253,10 @@ impl Session {
             }
             let delay = if elapsed < Duration::from_millis(25) {
                 Duration::from_millis(2)
+            } else if elapsed < Duration::from_secs(1) {
+                Duration::from_millis(20)
             } else {
-                POLL
+                SLOW_POLL
             };
             let step = (limit - elapsed).min(delay);
             if let Err(error) = task.wait(Some(step)).await {

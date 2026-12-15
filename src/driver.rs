@@ -36,10 +36,8 @@ const ANSWER: &str = "answer.json";
 const DEFAULT_IDLE_S: u64 = 900;
 /// How much of the last expression an answer carries, as the Python driver does.
 const VALUE_LIMIT: usize = 8000;
-/// How often a finished eval looks for output that arrives just after it.
-const OUTPUT_TRIES: usize = 3;
-/// How long one of those looks waits for a line.
-const OUTPUT_STEP: Duration = Duration::from_millis(5);
+/// stderr arrives on a separate reader thread.
+const STDERR_GRACE: Duration = Duration::from_millis(2);
 
 /// Serve requests until the parent closes stdin or the REPL stays idle.
 ///
@@ -138,10 +136,30 @@ impl Repl {
     fn run(&mut self, shared: &Shared, code: &str) -> Value {
         shared.interrupted.store(false, Ordering::SeqCst);
         shared.busy.store(true, Ordering::SeqCst);
-        let result = self.context.execute(code);
-        shared.busy.store(false, Ordering::SeqCst);
+        // evcxr waits for its stdout queue to empty before execute returns.
+        let mut out = String::new();
+        let result = thread::scope(|scope| {
+            let stdout = &self.outputs.stdout;
+            let buffer = &mut out;
+            // Dropping the sender also ends the reader if execute unwinds.
+            let (done, running) = mpsc::channel::<()>();
+            scope.spawn(move || {
+                while matches!(running.try_recv(), Err(mpsc::TryRecvError::Empty))
+                    || !stdout.is_empty()
+                {
+                    if let Ok(line) = stdout.recv_timeout(Duration::from_millis(2)) {
+                        buffer.push_str(&line);
+                        buffer.push('\n');
+                    }
+                }
+            });
+            let result = self.context.execute(code);
+            shared.busy.store(false, Ordering::Release);
+            drop(done);
+            result
+        });
         let interrupted = shared.interrupted.swap(false, Ordering::SeqCst);
-        let (out, err) = self.drain();
+        let err = self.stderr();
         let mut answer = json!({
             "ok": true,
             "out": out,
@@ -181,26 +199,13 @@ impl Repl {
         answer
     }
 
-    /// The output the runtime wrote: stdout as it came, stderr with a short grace.
-    fn drain(&mut self) -> (String, String) {
-        let mut out = String::new();
-        while let Ok(line) = self.outputs.stdout.try_recv() {
-            out.push_str(&line);
-            out.push('\n');
-        }
+    fn stderr(&self) -> String {
         let mut err = String::new();
-        let mut quiet = 0;
-        while quiet < OUTPUT_TRIES {
-            if let Ok(line) = self.outputs.stderr.try_recv() {
-                err.push_str(&line);
-                err.push('\n');
-                quiet = 0;
-            } else {
-                quiet += 1;
-                thread::sleep(OUTPUT_STEP);
-            }
+        while let Ok(line) = self.outputs.stderr.recv_timeout(STDERR_GRACE) {
+            err.push_str(&line);
+            err.push('\n');
         }
-        (out, err)
+        err
     }
 }
 

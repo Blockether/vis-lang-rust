@@ -78,6 +78,9 @@ fn same_project_different_agents() {
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(a.eval("token + 1")["value"], "42");
     assert_eq!(b.eval("only_a")["ok"], false);
+    let output = a.eval(r#"println!("hello"); eprintln!("warning");"#);
+    assert_eq!(output["out"], "hello\n");
+    assert_eq!(output["err"], "warning\n");
     drop(a);
     assert_eq!(b.eval("token")["value"], "7");
     drop(b);

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Ship optimized rust-analyzer and evcxr, even for local installs.
+set -eu
+cd "$(dirname "$0")/.."
+cargo build --locked --release -j2
+binary=target/release/vis-lang-rust
+"$binary" manifest
+stage=target/package
+mkdir -p "$stage/bin"
+cp "$binary" "$stage/bin/"
+cp vis-extension.json "$stage/"
+host=$(rustc -vV | awk '/^host:/ { print $2 }')
+archive="target/vis-lang-rust-$host.tar.gz"
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" vis-extension.json bin/vis-lang-rust
+printf '%s
+' "$archive"

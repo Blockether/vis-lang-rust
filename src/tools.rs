@@ -13,7 +13,7 @@ const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and disc
 const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Start with repl_start.";
 const DEFAULT_EVAL_TIMEOUT_MS: u64 = 120_000;
 /// A method row: the schema the SDK derives, plus the Activity and the tag.
-fn row<A: ArgsSchema, T: schemars::JsonSchema>(
+pub(crate) fn row<A: ArgsSchema, T: schemars::JsonSchema>(
     id: &str,
     doc: &str,
     activity: Value,

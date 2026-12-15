@@ -1,3 +1,4 @@
+mod checks;
 mod driver;
 mod errors;
 mod repl;
@@ -9,7 +10,9 @@ use vis_extension::Extension;
 
 fn serve() -> vis_extension::Result<()> {
     let extension = Extension::new()
-        .prompt("Call rs.repl_start once per directory, then rs.repl_eval for Rust snippets. Bindings persist in this session. Use :dep for dependencies. Stop with rs.repl_stop.")
+        .prompt("Call rs.repl_start once per directory, then rs.repl_eval for Rust snippets. Bindings persist in this session. Use :dep for dependencies. Stop with rs.repl_stop. Use rs.format_code and rs.lint_code separately; neither starts the REPL.")
+        .tool(checks::FormatTool)
+        .tool(checks::LintTool)
         .tool(tools::ReplStartTool)
         .tool(tools::ReplStatusTool)
         .tool(tools::ReplStopTool)

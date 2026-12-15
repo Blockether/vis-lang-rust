@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -50,23 +51,74 @@ def agent(project, db):
 
 
 def probe(lang, a, b):
+    label = lang
+    bun = lang == "bun"
+    if bun:
+        lang = "js"
     prefix = {"py": "", "js": "let ", "rs": "let "}[lang]
     for run, n in [(a, 41), (b, 7)]:
-        run(f"""await {lang}.repl_start()
-r = await {lang}.repl_eval(code='{prefix}marker = {n};')
+        start = time.perf_counter()
+        run(f"await {lang}.repl_start()\nprint('PASS')")
+        print(label, 'start ms', round(1000 * (time.perf_counter() - start)), flush=True)
+        if bun:
+            run("r = await js.repl_eval(code='Bun.version')\nassert '1.' in r['value'], r\nprint('PASS')")
+        elif lang == "js":
+            run("r = await js.repl_eval(code='typeof Bun')\nassert 'undefined' in r['value'], r\nprint('PASS')")
+        first = time.perf_counter()
+        run(f"""r = await {lang}.repl_eval(code='{prefix}marker = {n};')
 assert not r.get('error'), r
 print('PASS')""")
+        print(label, 'binding ms', round(1000 * (time.perf_counter() - first)), flush=True)
+        if lang == 'rs':
+            run("""r = await rs.repl_eval(code='println!("hello");')
+assert r['output'].strip() == 'hello', r
+print('PASS')""")
     for run, n in [(a, 41), (b, 7)]:
+        start = time.perf_counter()
         run(f"""r = await {lang}.repl_eval(code='marker')
 assert r['value'] == '{n}', r
 print('PASS')""")
+        print(label, 'warm ms', round(1000 * (time.perf_counter() - start)), flush=True)
         run(f"assert not (await {lang}.repl_stop())['is_running']\nprint('PASS')")
-    print(lang, 'isolated')
+    print(label, 'isolated', flush=True)
+
+
+def check_tools(project, run):
+    subprocess.run(['cargo', 'init', '--lib', '--name', 'sample', '--vcs', 'none'],
+                   cwd=project, check=True)
+    subprocess.run(['cargo', 'generate-lockfile', '--offline'], cwd=project, check=True)
+    path = project / 'src/lib.rs'
+    source = 'pub fn f()->bool{true==true}'
+    path.write_text(source)
+    run("""r = await rs.format_code(source='fn main(){}')
+assert r['source'].strip() == 'fn main() {}', r
+r = await rs.format_code(path='src/lib.rs')
+assert r['changed'] and not r['is_written'], r
+print('PASS')""")
+    assert path.read_text() == source
+    run("""r = await rs.format_code(path='src/lib.rs', is_written=True)
+assert r['is_written'], r
+r = await rs.lint_code(package='sample')
+assert not r['is_clean'] and any(d['rule'].startswith('clippy::') for d in r['diagnostics']), r
+assert not (await rs.repl_status())['is_running']
+print('PASS')""")
+    assert path.read_text() != source
+    print('rustfmt and clippy passed', flush=True)
 
 
 if __name__ == '__main__':
     home = Path(os.environ['VIS_HOME']).resolve()
     with tempfile.TemporaryDirectory() as project, ExitStack() as stack:
         agents = [stack.enter_context(agent(project, home / 'probe.db')) for _ in range(2)]
+        for run in agents:
+            run("print('PASS')")  # Boot the Vis session outside the timed section.
         for lang in sys.argv[1:] or ['rs']:
+            if lang == 'checks':
+                check_tools(Path(project), agents[0])
+                continue
+            lock = Path(project) / 'bun.lock'
+            if lang == 'bun':
+                lock.write_text('{}')
             probe(lang, *agents)
+            if lang == 'bun':
+                lock.unlink()
