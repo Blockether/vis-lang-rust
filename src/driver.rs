@@ -125,6 +125,13 @@ impl Repl {
         let (mut evaluator, outputs) = EvalContext::new().map_err(|error| anyhow!("{error}"))?;
         // A panic costs the expression that raised it, not the bindings before it.
         evaluator.set_preserve_vars_on_panic(true);
+        if std::env::var("VIS_RS_PREHEAT").as_deref() == Ok("1") {
+            // Pay rust-analyzer's first binding cost before the first user request.
+            evaluator
+                .eval("let __vis_warmup = 0i32;")
+                .map_err(|e| anyhow!("{e}"))?;
+            evaluator.clear().map_err(|e| anyhow!("{e}"))?;
+        }
         *lock(&shared.runtime) = Some(evaluator.process_handle());
         Ok(Self {
             context: CommandContext::with_eval_context(evaluator),

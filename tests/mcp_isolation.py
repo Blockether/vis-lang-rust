@@ -58,8 +58,20 @@ def probe(lang, a, b):
     prefix = {"py": "", "js": "let ", "rs": "let "}[lang]
     for run, n in [(a, 41), (b, 7)]:
         start = time.perf_counter()
-        run(f"await {lang}.repl_start()\nprint('PASS')")
-        print(label, 'start ms', round(1000 * (time.perf_counter() - start)), flush=True)
+        if lang == 'rs' and run is a:
+            run("""warm = await rs.repl_start(background=True)
+assert warm['detail'] == 'warming', warm
+assert (await rs.repl_status())['id'] == warm['id']
+print('PASS')""")
+        elif lang != 'rs':
+            run(f"await {lang}.repl_start()\nprint('PASS')")
+        if lang != 'rs' or run is a:
+            print(label, 'start ms', round(1000 * (time.perf_counter() - start)), flush=True)
+        if lang == 'rs' and run is a:
+            run("""ready = await rs.repl_start()
+assert ready['id'] == warm['id'] and ready['detail'] == 'running', ready
+print('PASS')""")
+            print(label, 'ready ms', round(1000 * (time.perf_counter() - start)), flush=True)
         if bun:
             run("r = await js.repl_eval(code='Bun.version')\nassert '1.' in r['value'], r\nprint('PASS')")
         elif lang == "js":
@@ -70,7 +82,9 @@ assert not r.get('error'), r
 print('PASS')""")
         print(label, 'binding ms', round(1000 * (time.perf_counter() - first)), flush=True)
         if lang == 'rs':
-            run("""r = await rs.repl_eval(code='println!("hello");')
+            run("""live = await rs.repl_start()
+assert live['id'] == r['id'] and live['detail'] == 'running', live
+r = await rs.repl_eval(code='println!("hello");')
 assert r['output'].strip() == 'hello', r
 print('PASS')""")
     for run, n in [(a, 41), (b, 7)]:

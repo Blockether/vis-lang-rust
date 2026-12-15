@@ -12,5 +12,4 @@ cp vis-extension.json "$stage/"
 host=$(rustc -vV | awk '/^host:/ { print $2 }')
 archive="target/vis-lang-rust-$host.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$archive" -C "$stage" vis-extension.json bin/vis-lang-rust
-printf '%s
-' "$archive"
+printf '%s\n' "$archive"

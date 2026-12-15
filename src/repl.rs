@@ -82,6 +82,7 @@ struct Session {
     ids: u64,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
+    warming: bool,
 }
 
 thread_local! {
@@ -300,20 +301,6 @@ fn gone() -> Error {
     errors::failed("The Rust REPL is not running; start it with rs.repl_start().")
 }
 
-/// `dir` when its REPL still runs, put back into the map.
-fn live(cx: &CallContext, owner: &str, dir: &Path) -> bool {
-    let id = id_of(owner, dir);
-    let mut found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
-    let Some(session) = found.as_mut() else {
-        return false;
-    };
-    let is_alive = session.is_alive(cx);
-    if is_alive {
-        SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, found.take().unwrap()));
-    }
-    is_alive
-}
-
 /// A `repl` answer as a session, its detail in plain words.
 fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSession {
     let mut detail = vec![happened.to_owned()];
@@ -334,11 +321,36 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
 ///
 /// # Errors
 /// This binary cannot be found, or the driver failed to come up.
-pub async fn start(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
+pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
-    if live(cx, &owner, &dir) {
-        return status(cx, cwd).await;
+    let id = id_of(&owner, &dir);
+    let mut existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
+    if existing.as_mut().is_some_and(|s| !s.is_alive(cx)) {
+        existing = None;
     }
+    let mut session = match existing {
+        Some(session) => session,
+        _ => launch(cx, owner, dir, background).await?,
+    };
+    if !background && session.warming {
+        await_startup(cx, &mut session).await?;
+    }
+    let detail = if session.warming {
+        "warming"
+    } else {
+        "running"
+    };
+    let result = session_of(&session, true, detail);
+    SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
+    Ok(result)
+}
+
+async fn launch(
+    cx: &CallContext,
+    owner: String,
+    dir: PathBuf,
+    preheat: bool,
+) -> Result<Session, Error> {
     let id = id_of(&owner, &dir);
     let place = rendezvous(cx, &id).await?;
     let exe = std::env::current_exe().map_err(|error| {
@@ -359,11 +371,13 @@ pub async fn start(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
         .cwd(dir.to_string_lossy())
         .env("VIS_LANG_RENDEZVOUS", place.to_string_lossy())
         .env("EVCXR_TMPDIR", scratch)
+        .env("CARGO_BUILD_JOBS", "2")
+        .env("VIS_RS_PREHEAT", if preheat { "1" } else { "0" })
         .env("VIS_LANG_IDLE_S", limit.to_string())
         .stdin_open(true)
         .wait(Some(Duration::ZERO))
         .await?;
-    let mut session = Session {
+    Ok(Session {
         answer: place.join("answer.json"),
         handle: Some(started.detach()),
         cwd: dir.clone(),
@@ -372,12 +386,8 @@ pub async fn start(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
         prefix: format!("{:x}", std::process::id()),
         ids: 0,
         stuck: false,
-    };
-    await_startup(cx, &mut session).await?;
-    let id = id_of(&session.owner, &session.cwd);
-    let answer = session_of(&session, true, "running");
-    SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-    Ok(answer)
+        warming: true,
+    })
 }
 
 /// How long the REPL may stay idle.
@@ -401,6 +411,7 @@ async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Er
         }
         return Err(errors::failed("Rust REPL startup timed out"));
     }
+    session.warming = false;
     Ok(())
 }
 
@@ -428,12 +439,19 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
         return Ok(idle_session(&owner, &dir, "not running"));
     };
     let wanted = session.next_id();
-    let pong = session.talk(cx, ping(&wanted), STATUS_LIMIT).await;
+    let limit = if session.warming {
+        Duration::from_millis(25)
+    } else {
+        STATUS_LIMIT
+    };
+    let pong = session.talk(cx, ping(&wanted), limit).await;
     let detail = match pong {
         Ok(Some(_)) => {
             session.stuck = false;
+            session.warming = false;
             "running"
         }
+        Ok(None) if session.warming => "warming",
         Ok(None) => {
             session.stuck = true;
             BUSY
@@ -471,7 +489,7 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 /// Evaluate `code` in the live driver, keeping its state between calls.
 ///
 /// # Errors
-/// No driver runs in that project, the eval passed `timeout_ms`, or the host
+/// The driver failed, the eval passed `timeout_ms`, or the host
 /// refused a step.
 pub async fn eval(
     cx: &CallContext,
@@ -481,9 +499,14 @@ pub async fn eval(
 ) -> Result<ReplResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
-    let mut session = SESSIONS
-        .with(|sessions| sessions.borrow_mut().remove(&id))
-        .ok_or_else(gone)?;
+    let existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
+    let mut session = match existing {
+        Some(session) => session,
+        None => launch(cx, owner, dir, false).await?,
+    };
+    if session.warming {
+        await_startup(cx, &mut session).await?;
+    }
     if !session.is_alive(cx) {
         return Err(gone());
     }

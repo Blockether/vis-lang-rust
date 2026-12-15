@@ -6,11 +6,10 @@ use vis_extension::{
     manifest::ExtensionArgs as ArgsSchema, schemars,
 };
 use vis_lang::{ReplResult, ReplSession};
-const START_DOC: &str =
-    "Start a Rust REPL for this session and directory, or keep the current one.";
+const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background to warm it while doing other work.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
-const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Start with repl_start.";
+const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.";
 const DEFAULT_EVAL_TIMEOUT_MS: u64 = 120_000;
 /// A method row: the schema the SDK derives, plus the Activity and the tag.
 pub(crate) fn row<A: ArgsSchema, T: schemars::JsonSchema>(
@@ -32,6 +31,15 @@ struct DirectoryArgs {
     cwd: String,
 }
 
+#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+struct StartArgs {
+    #[serde(default)]
+    cwd: String,
+    /// Warm the compiler in parallel with other work. Eval waits for readiness.
+    #[serde(default)]
+    background: bool,
+}
+
 /// Start a persistent REPL for a directory, or keep the live one.
 pub struct ReplStartTool;
 
@@ -46,14 +54,14 @@ impl Tool for ReplStartTool {
 
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
-            let args: DirectoryArgs = vis_extension::decode_args(given)?;
-            let result: ReplSession = repl::start(cx, &args.cwd).await?;
+            let args: StartArgs = vis_extension::decode_args(given)?;
+            let result: ReplSession = repl::start(cx, &args.cwd, args.background).await?;
             vis_extension::encode_result(result)
         })
     }
 
     fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<DirectoryArgs, ReplSession>(
+        row::<StartArgs, ReplSession>(
             "repl_start",
             START_DOC,
             json!({"label": "Start Rust REPL", "presenter": "generic"}),

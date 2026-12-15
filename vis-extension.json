@@ -98,7 +98,7 @@
   "alias": "rs",
   "category": "tools",
   "contract_version": 2,
-  "description": "Persistent Rust REPL powered by evcxr.",
+  "description": "Rust REPL with background warm-up, rustfmt and Clippy.",
   "groups": [
     {
       "methods": [
@@ -310,7 +310,7 @@
             "label": "Evaluate in Rust REPL",
             "presenter": "repl"
           },
-          "doc": "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Start with repl_start.",
+          "doc": "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.",
           "id": "repl_eval",
           "parameters": [
             {
@@ -406,12 +406,18 @@
             "label": "Start Rust REPL",
             "presenter": "generic"
           },
-          "doc": "Start a Rust REPL for this session and directory, or keep the current one.",
+          "doc": "Start a Rust REPL for this session and directory, or keep the current one. Set background to warm it while doing other work.",
           "id": "repl_start",
           "parameters": [
             {
+              "default": false,
+              "doc": "Warm the compiler in parallel with other work. Eval waits for readiness.",
+              "name": "background",
+              "required": false,
+              "type": "boolean"
+            },
+            {
               "default": "",
-              "doc": "Project directory the REPL runs in.",
               "name": "cwd",
               "required": false,
               "type": "string"
