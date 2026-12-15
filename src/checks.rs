@@ -6,7 +6,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
 use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, run};
 
-async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
+pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
     Ok(cx
         .session_root()
         .await?
@@ -154,7 +154,7 @@ impl Tool for LintTool {
     }
 }
 
-fn diagnostics(output: &str) -> Result<LintResult, Error> {
+pub(crate) fn diagnostics(output: &str) -> Result<LintResult, Error> {
     let mut findings = Vec::new();
     let mut files = BTreeSet::new();
     for line in output.lines() {

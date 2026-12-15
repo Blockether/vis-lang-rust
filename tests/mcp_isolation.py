@@ -118,6 +118,47 @@ assert not (await rs.repl_status())['is_running']
 print('PASS')""")
     assert path.read_text() != source
     print('rustfmt and clippy passed', flush=True)
+    path.write_text('pub fn answer() -> i32 { 42 }\n#[test] fn works() { assert_eq!(answer(), 42); }')
+    run("""w = await rs.workspace()
+assert w['packages'][0]['libraries'] == ['sample'], w
+c = await rs.check(workspace=True)
+assert c['errors'] == 0, c
+t = await rs.test(package='sample', filter='works', exact=True)
+assert t['passed'] == 1 and t['is_passed'], t
+b = await rs.build(package='sample')
+assert b['is_built'] and b['artifacts'], b
+assert not (await rs.repl_status())['is_running']
+print('PASS')""")
+    print('cargo workspace/check/test/build passed',flush=True)
+    run("""r = await rs.repl_eval(code='sample::answer()')
+assert r['value'] == '42', r
+r = await rs.repl_eval(code='sample::answer() + 1')
+assert r['value'] == '43', r
+await rs.repl_stop()
+print('PASS')""")
+    print('project imports passed',flush=True)
+    member = project / 'helper'
+    (member / 'src').mkdir(parents=True)
+    (member / 'Cargo.toml').write_text('[package]\nname="helper-lib"\nversion="0.1.0"\nedition="2021"\n[features]\nextra=[]\n')
+    (member / 'src/lib.rs').write_text('#[cfg(feature="extra")] pub fn add(x:i32) -> i32 {x+1}')
+    with (project / 'Cargo.toml').open('a') as manifest:
+        manifest.write('\n[dependencies.renamed]\npackage="helper-lib"\npath="helper"\nfeatures=["extra"]\n[workspace]\nmembers=["helper"]\n')
+    subprocess.run(['cargo', 'generate-lockfile', '--offline'], cwd=project, check=True)
+    run("""w=await rs.workspace()
+assert {p['name'] for p in w['packages']} == {'helper-lib','sample'}, w
+r=await rs.repl_eval(code='renamed::add(41)')
+assert r['value']=='42',r
+await rs.repl_stop()
+print('PASS')""")
+    path.write_text('#[test] fn broken(){ panic!("expected failure"); }')
+    run("""t=await rs.test(package='sample')
+assert not t['is_passed'] and t['failed']==1 and t['failures'][0]['test']=='broken', t
+print('PASS')""")
+    path.write_text('fn broken() {let _: bool = 1;}')
+    run("""c=await rs.check(package='sample')
+assert c['errors'] and c['diagnostics'][0]['rule']=='E0308', c
+print('PASS')""")
+    print('workspace alias, features, failing tests and diagnostics passed',flush=True)
 
 
 if __name__ == '__main__':

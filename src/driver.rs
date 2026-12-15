@@ -1,21 +1,6 @@
-//! The eval server this extension keeps in an evcxr driver process.
-//!
-//! One JSON request per line comes in on stdin and each answer replaces
-//! `answer.json` atomically, the protocol of `vis-lang-python`'s driver:
-//! `{"op": "ping"}` answers `{"ok": true, "pong": true}`, any other request runs
-//! its `code` and answers with `ok`, `out`, `err`, `value`, `type`, `exc` and
-//! `syntax`, plus the `id` it was asked with. A line holding only `!` stops the
-//! eval that runs now.
-//!
-//! evcxr compiles what it is given and keeps the code loaded, so bindings live
-//! between evaluations and this is a REPL and not a series of scripts. Every
-//! driver is a REPL of its own: its own build directory, its own bindings, its
-//! own process. Two agents in one project never share state.
+//! The compiler and runtime are private to each driver. Only dependency artifacts are cached.
 
 use std::{
-    fs,
-    io::{self, BufRead},
-    path::{Path, PathBuf},
     process::Child,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -26,31 +11,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::wire::{Reply, Request};
 use anyhow::anyhow;
 use evcxr::{CommandContext, CompilationError, Error, EvalContext, EvalContextOutputs};
-use serde_json::{Value, json};
 
-/// The reply file the parent watches, inside `VIS_LANG_RENDEZVOUS`.
-const ANSWER: &str = "answer.json";
 /// Seconds without a request after which the REPL ends itself; 0 never ends it.
 const DEFAULT_IDLE_S: u64 = 900;
-/// How much of the last expression an answer carries, as the Python driver does.
+/// Limit the displayed value in characters.
 const VALUE_LIMIT: usize = 8000;
 /// stderr arrives on a separate reader thread.
 const STDERR_GRACE: Duration = Duration::from_millis(2);
 
-/// Serve requests until the parent closes stdin or the REPL stays idle.
-///
-/// # Errors
-/// The rendezvous is missing or unwritable, or the compiler cannot start.
+/// Read control frames separately so a busy evaluator can still be interrupted.
 pub fn run() -> anyhow::Result<()> {
-    let place = rendezvous()?;
-    let answer = place.join(ANSWER);
+    let stream = crate::ipc::connect()?;
     let shared = Arc::new(Shared::new());
-    let (inbox, requests) = mpsc::channel::<Option<String>>();
+    let (inbox, requests) = mpsc::sync_channel(16);
     thread::spawn({
         let shared = Arc::clone(&shared);
-        move || read_requests(&shared, &inbox)
+        let reader = stream.try_clone()?;
+        move || {
+            while let Ok((id, request)) = Request::read(&reader) {
+                shared.touch();
+                if request == Request::Interrupt {
+                    interrupt(&shared);
+                } else if inbox.send((id, request)).is_err() {
+                    return;
+                }
+            }
+            interrupt(&shared);
+        }
     });
     let limit = idle_limit();
     if limit > 0 {
@@ -60,10 +50,15 @@ pub fn run() -> anyhow::Result<()> {
         });
     }
     let mut repl = Repl::new(&shared)?;
-    while let Ok(Some(line)) = requests.recv() {
-        let reply = serve(&shared, &mut repl, &line);
-        write_answer(&answer, &reply)
-            .map_err(|error| anyhow!("the answer cannot be written: {error}"))?;
+    while let Ok((id, request)) = requests.recv() {
+        let reply = match request {
+            Request::Ping => Reply::default(),
+            Request::Eval(code) => repl.run(&shared, &code),
+            Request::Interrupt => unreachable!(),
+        };
+        if reply.send(&stream, id).is_err() {
+            break;
+        }
         shared.touch();
     }
     halt(&shared);
@@ -125,6 +120,11 @@ impl Repl {
         let (mut evaluator, outputs) = EvalContext::new().map_err(|error| anyhow!("{error}"))?;
         // A panic costs the expression that raised it, not the bindings before it.
         evaluator.set_preserve_vars_on_panic(true);
+        let mut state = evaluator.state();
+        state.set_cache_bytes(1024 * 1024 * 1024);
+        evaluator
+            .eval_with_state("", state)
+            .map_err(|e| anyhow!("{e}"))?;
         if std::env::var("VIS_RS_PREHEAT").as_deref() == Ok("1") {
             // Pay rust-analyzer's first binding cost before the first user request.
             evaluator
@@ -139,8 +139,8 @@ impl Repl {
         })
     }
 
-    /// One eval answered, with the keys the Python driver answers with.
-    fn run(&mut self, shared: &Shared, code: &str) -> Value {
+    /// Drain output while evcxr runs to avoid blocking its stdout thread.
+    fn run(&mut self, shared: &Shared, code: &str) -> Reply {
         shared.interrupted.store(false, Ordering::SeqCst);
         shared.busy.store(true, Ordering::SeqCst);
         // evcxr waits for its stdout queue to empty before execute returns.
@@ -167,43 +167,28 @@ impl Repl {
         });
         let interrupted = shared.interrupted.swap(false, Ordering::SeqCst);
         let err = self.stderr();
-        let mut answer = json!({
-            "ok": true,
-            "out": out,
-            "err": err,
-            "value": Value::Null,
-            "type": Value::Null,
-            "exc": "",
-            "syntax": Value::Null,
-        });
+        let mut reply = Reply {
+            out,
+            err,
+            ..Reply::default()
+        };
         match result {
             Ok(outputs) => {
                 if let Some(text) = outputs.get("text/plain") {
-                    answer["value"] = json!(clipped(text));
+                    reply.value = clipped(text);
                 }
             }
-            Err(Error::CompilationErrors(errors)) => {
-                answer["ok"] = json!(false);
-                answer["syntax"] = syntax(&errors);
-                answer["exc"] = json!(described(&errors));
-            }
+            Err(Error::CompilationErrors(errors)) => reply.error = described(&errors),
             Err(Error::TypeRedefinedVariablesLost(names)) => {
-                answer["ok"] = json!(false);
-                answer["exc"] = json!(format!(
+                reply.error = format!(
                     "A type redefinition dropped these bindings: {}. Define them again.",
                     names.join(", ")
-                ));
+                )
             }
-            Err(Error::SubprocessTerminated(said)) => {
-                answer["ok"] = json!(false);
-                answer["exc"] = json!(ended(interrupted, &said));
-            }
-            Err(Error::Message(said)) => {
-                answer["ok"] = json!(false);
-                answer["exc"] = json!(said);
-            }
+            Err(Error::SubprocessTerminated(said)) => reply.error = ended(interrupted, &said),
+            Err(Error::Message(said)) => reply.error = said,
         }
-        answer
+        reply
     }
 
     fn stderr(&self) -> String {
@@ -214,68 +199,6 @@ impl Repl {
         }
         err
     }
-}
-
-/// Read stdin. `!` stops the running eval here, so the loop that runs it is free.
-fn read_requests(shared: &Shared, inbox: &mpsc::Sender<Option<String>>) {
-    for line in io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line == "!" {
-            interrupt(shared);
-            continue;
-        }
-        shared.touch();
-        if inbox.send(Some(line.to_owned())).is_err() {
-            break;
-        }
-    }
-    let _ = inbox.send(None);
-}
-
-/// One request line answered, in the shape the Python driver uses.
-fn serve(shared: &Shared, repl: &mut Repl, line: &str) -> Value {
-    let Ok(request) = serde_json::from_str::<Value>(line) else {
-        return json!({"ok": false, "exc": "bad request"});
-    };
-    let answer = if request.get("op").and_then(Value::as_str) == Some("ping") {
-        json!({"ok": true, "pong": true})
-    } else {
-        repl.run(
-            shared,
-            request
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        )
-    };
-    with_id(answer, &request)
-}
-
-/// `answer` carrying the id of the request it answers, when it has one.
-fn with_id(mut answer: Value, request: &Value) -> Value {
-    if let Some(id) = request.get("id") {
-        answer["id"] = id.clone();
-    }
-    answer
-}
-
-/// Replace the reply file atomically, so a reader never sees half an answer.
-fn write_answer(path: &Path, answer: &Value) -> io::Result<()> {
-    let bytes = serde_json::to_vec(answer).map_err(io::Error::other)?;
-    let temp = with_suffix(path, ".tmp");
-    fs::write(&temp, bytes)?;
-    fs::rename(&temp, path)
-}
-
-/// `path` with `suffix` appended, so the rename stays inside one directory.
-fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// Stop the code a running eval started. A signal between two evals is dropped.
@@ -308,16 +231,6 @@ fn lock<T>(gate: &Mutex<T>) -> MutexGuard<'_, T> {
     gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// The directory the parent made for the reply file.
-fn rendezvous() -> anyhow::Result<PathBuf> {
-    let place = std::env::var_os("VIS_LANG_RENDEZVOUS")
-        .ok_or_else(|| anyhow!("the driver needs VIS_LANG_RENDEZVOUS"))?;
-    let place = PathBuf::from(place);
-    fs::create_dir_all(&place)
-        .map_err(|error| anyhow!("the rendezvous cannot be created: {error}"))?;
-    Ok(place)
-}
-
 /// How long the REPL may stay idle, from `VIS_LANG_IDLE_S`.
 fn idle_limit() -> u64 {
     std::env::var("VIS_LANG_IDLE_S")
@@ -338,16 +251,6 @@ fn watch_idle(shared: &Shared, limit: u64) {
         halt(shared);
         std::process::exit(0);
     }
-}
-
-/// The shape the Python driver answers a compile failure with: where and what.
-fn syntax(errors: &[CompilationError]) -> Value {
-    for error in errors {
-        if let Some((line, column)) = position(error) {
-            return json!({"line": line, "column": column, "message": error.message()});
-        }
-    }
-    Value::Null
 }
 
 /// The first place in the user's code a compiler error points at.

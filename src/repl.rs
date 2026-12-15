@@ -1,39 +1,8 @@
-//! The managed Rust REPL this extension owns.
-//!
-//! The driver is this same binary: `<exe> driver`. The REPL starts it through the
-//! shell service in the project directory, keeps its stdin open and talks to it
-//! over the rendezvous directory the host grants the worker. The driver holds the
-//! compiler and the state; this module holds the dialogue, the lifetimes and the
-//! isolation.
-//!
-//! # Isolation
-//!
-//! One REPL per project directory **per Vis session**. Two agents in the same
-//! directory get two REPLs, and the calls of one agent keep its state. Nothing is
-//! shared between them: the rendezvous directory and the driver's own scratch are
-//! new on every start, and every answer id carries this worker's process id, so a
-//! reply left by another worker is never taken for ours. A worker never attaches
-//! to a REPL it did not start.
-//!
-//! # Protocol
-//!
-//! One JSON request per line on stdin. Every answer replaces `answer.json` in
-//! `VIS_LANG_RENDEZVOUS` atomically, so a reader never sees half a reply. An
-//! answer carries the `id` of its request.
-//!
-//! Requests:
-//! - `{"op":"ping","id":"<id>"}` answers `{"ok":true,"pong":true,...}` once ready.
-//! - `{"code":"<source>","id":"<id>"}` answers `ok`, `value` (the printed value of
-//!   the last expression), `out` and `err` (what the code printed), `exc` (the
-//!   compile or runtime error, empty when the code ran) and `syntax`
-//!   (`{line,column,message}` when the code does not parse, else null). `ok` is
-//!   false only when the code was not evaluated.
-//! - a bare `!` line interrupts the code that runs now.
-//!
-//! The driver reads `VIS_LANG_RENDEZVOUS` (where answers go), `EVCXR_TMPDIR`
-//! (a directory of its own, never shared with another REPL) and
-//! `VIS_LANG_IDLE_S` (seconds without a request; 0 never ends it).
-
+//! A persistent, project-scoped compiler per calling Vis session.
+use crate::{
+    ipc,
+    wire::{Reply, Request},
+};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -41,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use vis_extension::{CallContext, Error, services::ShellHandle};
 use vis_lang::{ReplResult, ReplSession};
 
@@ -56,8 +25,6 @@ pub const DEFAULT_IDLE_S: u64 = 900;
 /// Longest a start waits for the driver's first ping: the first eval compiles
 /// the project's dependencies.
 const STARTUP_LIMIT: Duration = Duration::from_secs(600);
-/// Back off while Cargo compiles dependencies.
-const SLOW_POLL: Duration = Duration::from_millis(100);
 /// How long interrupted code may take to stop before the REPL counts as busy.
 const INTERRUPT_GRACE: Duration = Duration::from_secs(2);
 /// How long a ping may take when only the status is asked for.
@@ -69,17 +36,14 @@ const PROJECT_MARKERS: [&str; 3] = ["Cargo.toml", "rust-toolchain.toml", ".git"]
 
 /// One driver, its directory and the dialogue with it.
 struct Session {
-    answer: PathBuf,
+    channel: ipc::Channel,
+    imports: crate::workspace::Imports,
     handle: Option<ShellHandle>,
     /// Project directory the driver runs in.
     cwd: PathBuf,
     /// The Vis session that owns this REPL: another agent gets another one.
     owner: String,
     cmd: Vec<String>,
-    /// Every answer id carries a prefix of this REPL, so a reply that an earlier
-    /// worker's call left behind is never taken for ours.
-    prefix: String,
-    ids: u64,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
     warming: bool,
@@ -87,6 +51,34 @@ struct Session {
 
 thread_local! {
     static SESSIONS: RefCell<BTreeMap<String, Session>> = const { RefCell::new(BTreeMap::new()) };
+    static IN_USE: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// The session is out of the map across awaits. Never launch another driver for its key.
+struct Lease(String);
+impl Lease {
+    fn acquire(id: &str) -> Result<Self, Error> {
+        if !IN_USE.with(|keys| keys.borrow_mut().insert(id.into())) {
+            return Err(errors::failed(BUSY));
+        }
+        Ok(Self(id.into()))
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        IN_USE.with(|keys| keys.borrow_mut().remove(&self.0));
+    }
+}
+
+fn take_live(id: &str, cx: &CallContext) -> Option<Session> {
+    let mut existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(id));
+    if existing
+        .as_mut()
+        .is_some_and(|s| s.channel.closed() || !s.is_alive(cx))
+    {
+        return None;
+    }
+    existing
 }
 
 /// The Vis session that calls, which scopes every REPL.
@@ -160,7 +152,7 @@ pub fn abbreviate_home(path: &Path) -> String {
     }
 }
 
-/// The directory that holds the driver's answers and its scratch.
+/// The private scratch directory for this driver.
 ///
 /// # Errors
 /// The directory cannot be created, or the session has no scratch.
@@ -178,17 +170,6 @@ async fn rendezvous(cx: &CallContext, id: &str) -> Result<PathBuf, Error> {
     Ok(place)
 }
 
-/// The `ping` request body.
-fn ping(id: &str) -> Value {
-    json!({"op": "ping", "id": id})
-}
-
-/// Only accept the atomic reply for this request, not the last eval's.
-fn answer(path: &Path, wanted: &str) -> Option<Value> {
-    let value: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    (value["id"] == wanted).then_some(value)
-}
-
 /// The last `count` non-empty lines of `text`.
 #[must_use]
 pub fn tail_lines(text: &str, count: usize) -> Vec<String> {
@@ -202,11 +183,6 @@ pub fn tail_lines(text: &str, count: usize) -> Vec<String> {
 }
 
 impl Session {
-    fn next_id(&mut self) -> String {
-        self.ids += 1;
-        format!("{}-{}", self.prefix, self.ids)
-    }
-
     /// Whether the child still runs, by the last status the host gave.
     fn is_alive(&mut self, cx: &CallContext) -> bool {
         let Some(handle) = self.handle.take() else {
@@ -218,69 +194,26 @@ impl Session {
         is_running
     }
 
-    /// Send one request and wait for the answer that carries its id.
-    ///
-    /// Returns `None` when `limit` passes, and an error when the child is gone.
     async fn talk(
         &mut self,
         cx: &CallContext,
-        request: Value,
+        request: Request,
         limit: Duration,
-    ) -> Result<Option<Value>, Error> {
-        let wanted = request
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let Some(handle) = self.handle.take() else {
-            return Err(gone());
-        };
-        let mut task = handle.attach(cx);
-        let line = serde_json::to_string(&request).unwrap_or_default();
-        if let Err(error) = task.send(format!("{line}\n"), false).await {
-            self.handle = Some(task.detach());
-            return Err(error);
-        }
-        let started = Instant::now();
-        loop {
-            if let Some(reply) = answer(&self.answer, &wanted) {
-                self.handle = Some(task.detach());
-                return Ok(Some(reply));
-            }
-            let elapsed = started.elapsed();
-            if elapsed >= limit {
-                self.handle = Some(task.detach());
-                return Ok(None);
-            }
-            let delay = if elapsed < Duration::from_millis(25) {
-                Duration::from_millis(2)
-            } else if elapsed < Duration::from_secs(1) {
-                Duration::from_millis(20)
-            } else {
-                SLOW_POLL
-            };
-            let step = (limit - elapsed).min(delay);
-            if let Err(error) = task.wait(Some(step)).await {
-                self.handle = Some(task.detach());
-                return Err(error);
-            }
-            if !task.is_running() {
-                let text = task.logs().await.unwrap_or_default();
-                self.handle = Some(task.detach());
-                return Err(closed(&text));
+    ) -> Result<Option<Reply>, Error> {
+        match self.channel.call(request, limit).await {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                let mut detail = error.to_string();
+                if let Some(handle) = self.handle.take() {
+                    let mut task = handle.attach(cx);
+                    if let Ok(logs) = task.logs().await {
+                        detail.push_str(&logs);
+                    }
+                    let _ = task.cancel().await;
+                }
+                Err(closed(&detail))
             }
         }
-    }
-
-    /// Ask the driver to stop the code that runs now.
-    async fn interrupt(&mut self, cx: &CallContext) -> bool {
-        let Some(handle) = self.handle.take() else {
-            return false;
-        };
-        let task = handle.attach(cx);
-        let sent = task.send("!\n", false).await.is_ok();
-        self.handle = Some(task.detach());
-        sent
     }
 }
 
@@ -324,10 +257,8 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
 pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
-    let mut existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
-    if existing.as_mut().is_some_and(|s| !s.is_alive(cx)) {
-        existing = None;
-    }
+    let _lease = Lease::acquire(&id)?;
+    let existing = take_live(&id, cx);
     let mut session = match existing {
         Some(session) => session,
         _ => launch(cx, owner, dir, background).await?,
@@ -365,11 +296,12 @@ async fn launch(
     let shell = cx.powershell("&");
     #[cfg(not(windows))]
     let shell = cx.bash("exec");
-    let started = shell
+    let (listener, secret) = ipc::listen()?;
+    let mut started = shell
         .arg(exe.clone())
         .arg(DRIVER_ARG)
         .cwd(dir.to_string_lossy())
-        .env("VIS_LANG_RENDEZVOUS", place.to_string_lossy())
+        .env("VIS_RS_PORT", listener.local_addr()?.port().to_string())
         .env("EVCXR_TMPDIR", scratch)
         .env("CARGO_BUILD_JOBS", "2")
         .env("VIS_RS_PREHEAT", if preheat { "1" } else { "0" })
@@ -377,14 +309,25 @@ async fn launch(
         .stdin_open(true)
         .wait(Some(Duration::ZERO))
         .await?;
+    if let Err(e) = started.send(format!("{secret}\n"), false).await {
+        let _ = started.cancel().await;
+        return Err(e);
+    }
+    let channel = match ipc::Channel::accept(listener, secret).await {
+        Ok(channel) => channel,
+        Err(e) => {
+            let logs = started.logs().await.unwrap_or_default();
+            let _ = started.cancel().await;
+            return Err(closed(&format!("{e}\n{logs}")));
+        }
+    };
     Ok(Session {
-        answer: place.join("answer.json"),
+        channel,
+        imports: Default::default(),
         handle: Some(started.detach()),
         cwd: dir.clone(),
         owner,
         cmd: vec![exe, DRIVER_ARG.to_owned()],
-        prefix: format!("{:x}", std::process::id()),
-        ids: 0,
         stuck: false,
         warming: true,
     })
@@ -400,9 +343,8 @@ fn idle_limit() -> u64 {
 
 /// Wait for the driver's answer to its startup ping.
 async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Error> {
-    let wanted = session.next_id();
     if session
-        .talk(cx, ping(&wanted), STARTUP_LIMIT)
+        .talk(cx, Request::Ping, STARTUP_LIMIT)
         .await?
         .is_none()
     {
@@ -434,17 +376,17 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
 pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
+    let _lease = Lease::acquire(&id)?;
     let found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
     let Some(mut session) = found else {
         return Ok(idle_session(&owner, &dir, "not running"));
     };
-    let wanted = session.next_id();
     let limit = if session.warming {
         Duration::from_millis(25)
     } else {
         STATUS_LIMIT
     };
-    let pong = session.talk(cx, ping(&wanted), limit).await;
+    let pong = session.talk(cx, Request::Ping, limit).await;
     let detail = match pong {
         Ok(Some(_)) => {
             session.stuck = false;
@@ -474,6 +416,7 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
+    let _lease = Lease::acquire(&id)?;
     let found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
     let Some(session) = found else {
         return Ok(idle_session(&owner, &dir, "not running"));
@@ -499,7 +442,8 @@ pub async fn eval(
 ) -> Result<ReplResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
-    let existing = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
+    let _lease = Lease::acquire(&id)?;
+    let existing = take_live(&id, cx);
     let mut session = match existing {
         Some(session) => session,
         None => launch(cx, owner, dir, false).await?,
@@ -514,19 +458,24 @@ pub async fn eval(
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
         return Err(errors::failed(BUSY));
     }
-    let wanted = session.next_id();
-    let request = json!({"code": code, "id": wanted});
+    let (source, added) = match session.imports.prepare(cx, &session.cwd, code).await {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
+            return Err(error);
+        }
+    };
+    let request = Request::Eval(source);
     let began = Instant::now();
     let limit = Duration::from_millis(timeout_ms.max(1));
     let answer = match session.talk(cx, request, limit).await {
         Ok(Some(answer)) => answer,
         Ok(None) => {
             let said = format!("Rust eval timed out after {timeout_ms}ms");
-            let stopped = session.interrupt(cx).await;
+            let stopped = session.channel.interrupt();
             let pong = if stopped {
-                let id = session.next_id();
                 session
-                    .talk(cx, ping(&id), INTERRUPT_GRACE)
+                    .talk(cx, Request::Ping, INTERRUPT_GRACE)
                     .await
                     .ok()
                     .flatten()
@@ -537,7 +486,9 @@ pub async fn eval(
                 session.stuck = false;
                 let answer = result_of(
                     &session,
-                    &json!({"exc": format!("{said}. The REPL answers again. Interrupting Rust may discard earlier bindings.")}),
+                    &Reply::failed(format!(
+                        "{said}. The REPL answers again. Interrupting Rust may discard earlier bindings."
+                    )),
                     code,
                     began,
                 );
@@ -547,7 +498,9 @@ pub async fn eval(
             session.stuck = true;
             let answer = result_of(
                 &session,
-                &json!({"exc": format!("{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state.")}),
+                &Reply::failed(format!(
+                    "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state."
+                )),
                 code,
                 began,
             );
@@ -556,44 +509,22 @@ pub async fn eval(
         }
         Err(error) => return Err(error),
     };
+    if answer.error.is_empty() {
+        session.imports.committed(code, added);
+    }
     let answer = result_of(&session, &answer, code, began);
     SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
     Ok(answer)
 }
 
 /// One driver answer as a `ReplResult`. Keep the code that ran.
-fn result_of(session: &Session, answer: &Value, code: &str, began: Instant) -> ReplResult {
-    let text = |key: &str| {
-        answer
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
-    };
-    let syntax = answer.get("syntax").cloned().unwrap_or(Value::Null);
-    let said = syntax
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let mut error = if syntax.is_null() {
-        text("exc")
-    } else {
-        format!(
-            "{}:{}: {said}. The code was not evaluated.\n{}",
-            syntax.get("line").and_then(Value::as_u64).unwrap_or(0),
-            syntax.get("column").and_then(Value::as_u64).unwrap_or(0),
-            text("exc")
-        )
-    };
-    if syntax.is_null() && error.is_empty() && !answer["ok"].as_bool().unwrap_or(true) {
-        error = "the driver did not evaluate the code".into();
-    }
+fn result_of(session: &Session, answer: &Reply, code: &str, began: Instant) -> ReplResult {
     ReplResult {
         language: "rust".into(),
         id: id_of(&session.owner, &session.cwd),
-        value: text("value"),
-        output: format!("{}{}", text("out"), text("err")),
-        error,
+        value: answer.value.clone(),
+        output: format!("{}{}", answer.out, answer.err),
+        error: answer.error.clone(),
         duration_ms: u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX),
         is_running: true,
         code: code.to_owned(),
@@ -612,6 +543,15 @@ mod tests {
         assert_ne!(id_of("s1", one), id_of("s1", Path::new("/p/other")));
         assert_ne!(id_of("s1", one), id_of("s2", one));
         assert!(id_of("s1", one).starts_with("vis-lang-rust-"));
+    }
+
+    #[test]
+    fn concurrent_calls_do_not_replace_the_driver() {
+        let a = Lease::acquire("a").unwrap();
+        assert!(Lease::acquire("a").is_err());
+        assert!(Lease::acquire("b").is_ok());
+        drop(a);
+        assert!(Lease::acquire("a").is_ok());
     }
 
     #[test]
@@ -634,18 +574,15 @@ mod tests {
 
     #[test]
     fn an_answer_of_another_request_is_not_ours() {
-        let place =
-            std::env::temp_dir().join(format!("vis-lang-rust-answer-{}", std::process::id()));
-        std::fs::create_dir_all(&place).unwrap();
-        let path = place.join("answer.json");
-        std::fs::write(&path, r#"{"id":"a-1","value":"1"}"#).unwrap();
-        assert!(answer(&path, "a-1").is_some());
-        assert!(answer(&path, "a-2").is_none());
-        std::fs::remove_dir_all(&place).ok();
+        let mut bytes = Vec::new();
+        Reply::default().send(&mut bytes, 1).unwrap();
+        assert_ne!(Reply::read(&bytes[..]).unwrap().0, 2);
     }
 
     #[test]
     fn a_ping_carries_the_id_that_its_answer_must_echo() {
-        assert_eq!(ping("w-7"), json!({"op": "ping", "id": "w-7"}));
+        let mut bytes = Vec::new();
+        Request::Ping.send(&mut bytes, 7).unwrap();
+        assert_eq!(Request::read(&bytes[..]).unwrap(), (7, Request::Ping));
     }
 }

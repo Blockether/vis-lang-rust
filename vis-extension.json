@@ -1,5 +1,124 @@
 {
   "$defs": {
+    "sdk_0_0": {
+      "description": "One file a build wrote.",
+      "properties": {
+        "kind": {
+          "description": "What it is: wheel, sdist, jar, uberjar, binary or archive.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "default": 0,
+          "description": "Size of the file in bytes, or 0 when unknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "sdk_0_1": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_0_2": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_0_1"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_0_3"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_0_3": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
     "sdk_1_0": {
       "properties": {
         "column": {
@@ -93,15 +212,626 @@
         "info"
       ],
       "type": "string"
+    },
+    "sdk_3_0": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_3_1": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_3_0"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_3_2"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_3_2": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "sdk_8_0": {
+      "description": "A place that never ran.",
+      "properties": {
+        "detail": {
+          "description": "What never ran, such as the source text or `12 -> 14`.",
+          "type": "string"
+        },
+        "end_line": {
+          "description": "1-based last line; equal to `line` for one line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "description": "`line`, `branch` or `expression`.",
+          "type": "string"
+        },
+        "line": {
+          "description": "1-based first line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "line",
+        "end_line",
+        "kind",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "sdk_8_1": {
+      "description": "Coverage of one test run.",
+      "properties": {
+        "branches_covered": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branches_total": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "covered": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "description": "Measured files, least covered first.",
+          "items": {
+            "$ref": "#/$defs/sdk_8_2"
+          },
+          "type": "array"
+        },
+        "language": {
+          "type": "string"
+        },
+        "report": {
+          "default": "",
+          "description": "Report file the run wrote, for other tools to read.",
+          "type": "string"
+        },
+        "total": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "description": "What the tool counts: lines, or expressions.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "unit",
+        "covered",
+        "total",
+        "files",
+        "report",
+        "branches_covered",
+        "branches_total"
+      ],
+      "type": "object"
+    },
+    "sdk_8_2": {
+      "description": "How much of one source file the tests ran, and where they did not.",
+      "properties": {
+        "branches_covered": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "branches_total": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "covered": {
+          "description": "Measured points that ran: lines, or expressions.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gaps": {
+          "default": [],
+          "description": "Places that never ran, in line order.",
+          "items": {
+            "$ref": "#/$defs/sdk_8_0"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "total": {
+          "description": "Measured points in the file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "covered",
+        "total",
+        "branches_covered",
+        "branches_total",
+        "gaps"
+      ],
+      "type": "object"
+    },
+    "sdk_8_3": {
+      "description": "One failing test.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_8_4"
+          },
+          "type": "array"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "1-based line, or 0 when the runner located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "Why it failed: the reason first, its details below.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File containing the test; empty when unknown.",
+          "type": "string"
+        },
+        "test": {
+          "description": "Test name as the runner spells it, nested names joined with ' › '.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "test",
+        "path",
+        "line",
+        "message"
+      ],
+      "type": "object"
+    },
+    "sdk_8_4": {
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "test": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "position",
+        "test",
+        "path",
+        "line"
+      ],
+      "type": "object"
+    },
+    "sdk_9_0": {
+      "properties": {
+        "dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "edition": {
+          "type": "string"
+        },
+        "features": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "libraries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "manifest": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "manifest",
+        "edition",
+        "libraries",
+        "features",
+        "dependencies"
+      ],
+      "type": "object"
     }
   },
   "alias": "rs",
   "category": "tools",
   "contract_version": 2,
-  "description": "Rust REPL with background warm-up, rustfmt and Clippy.",
+  "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
   "groups": [
     {
       "methods": [
+        {
+          "activity": {
+            "label": "Build Rust project",
+            "presenter": "generic"
+          },
+          "doc": "Build Rust targets with Cargo and report diagnostics and artifacts.",
+          "id": "build",
+          "parameters": [
+            {
+              "default": false,
+              "doc": "Enable all available features.",
+              "name": "all_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": false,
+              "doc": "Select all Cargo targets (libraries, bins, examples, tests and benches).",
+              "name": "all_targets",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Crate or workspace directory, relative to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": [],
+              "doc": "Features to enable. Use package/feature for a workspace member.",
+              "name": "features",
+              "required": false,
+              "type": "array"
+            },
+            {
+              "default": false,
+              "doc": "Do not enable default features.",
+              "name": "no_default_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Select a package by Cargo package spec.",
+              "name": "package",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Use the optimized release profile.",
+              "name": "release",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Target triple, or empty for Cargo's configured default.",
+              "name": "target",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Select all workspace members.",
+              "name": "workspace",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "description": "What a build did.",
+            "properties": {
+              "artifacts": {
+                "items": {
+                  "$ref": "#/$defs/sdk_0_0"
+                },
+                "type": "array"
+              },
+              "diagnostics": {
+                "items": {
+                  "$ref": "#/$defs/sdk_0_2"
+                },
+                "type": "array"
+              },
+              "duration_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "errors": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "is_built": {
+                "default": false,
+                "description": "Whether the build finished without an error.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "default": "",
+                "description": "Tail of the toolchain's own output.",
+                "type": "string"
+              },
+              "target": {
+                "description": "What was built, as the toolchain names it.",
+                "type": "string"
+              },
+              "warnings": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "target",
+              "artifacts",
+              "diagnostics",
+              "errors",
+              "warnings",
+              "duration_ms",
+              "output",
+              "is_built"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Check Rust project",
+            "presenter": "lint"
+          },
+          "doc": "Type-check Rust with Cargo without building binaries.",
+          "id": "check",
+          "parameters": [
+            {
+              "default": false,
+              "doc": "Enable all available features.",
+              "name": "all_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": false,
+              "doc": "Select all Cargo targets (libraries, bins, examples, tests and benches).",
+              "name": "all_targets",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Crate or workspace directory, relative to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": [],
+              "doc": "Features to enable. Use package/feature for a workspace member.",
+              "name": "features",
+              "required": false,
+              "type": "array"
+            },
+            {
+              "default": false,
+              "doc": "Do not enable default features.",
+              "name": "no_default_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Select a package by Cargo package spec.",
+              "name": "package",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Use the optimized release profile.",
+              "name": "release",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Target triple, or empty for Cargo's configured default.",
+              "name": "target",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Select all workspace members.",
+              "name": "workspace",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "description": "What a linter found.",
+            "properties": {
+              "chosen_by": {
+                "default": "",
+                "type": "string"
+              },
+              "command": {
+                "default": [],
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "diagnostics": {
+                "description": "The findings, in file order.",
+                "items": {
+                  "$ref": "#/$defs/sdk_1_1"
+                },
+                "type": "array"
+              },
+              "errors": {
+                "description": "Findings at error level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "files": {
+                "description": "Number of files the linter read.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "is_clean": {
+                "description": "Whether the linter reported nothing at all.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "warnings": {
+                "description": "Findings at warning level.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "files",
+              "errors",
+              "warnings",
+              "diagnostics",
+              "is_clean",
+              "command",
+              "chosen_by"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
         {
           "activity": {
             "label": "Format Rust code",
@@ -261,7 +991,7 @@
               "diagnostics": {
                 "description": "The findings, in file order.",
                 "items": {
-                  "$ref": "#/$defs/sdk_1_1"
+                  "$ref": "#/$defs/sdk_3_1"
                 },
                 "type": "array"
               },
@@ -582,6 +1312,222 @@
             "type": "object"
           },
           "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Test Rust project",
+            "presenter": "tests"
+          },
+          "doc": "Run Rust tests with Cargo. Pass filter to select test names.",
+          "id": "test",
+          "parameters": [
+            {
+              "default": false,
+              "doc": "Enable all available features.",
+              "name": "all_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": false,
+              "doc": "Select all Cargo targets (libraries, bins, examples, tests and benches).",
+              "name": "all_targets",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Crate or workspace directory, relative to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Match the full test name instead of a substring.",
+              "name": "exact",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": [],
+              "doc": "Features to enable. Use package/feature for a workspace member.",
+              "name": "features",
+              "required": false,
+              "type": "array"
+            },
+            {
+              "default": "",
+              "doc": "Run tests whose name contains this text.",
+              "name": "filter",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Do not enable default features.",
+              "name": "no_default_features",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": false,
+              "doc": "Continue with the remaining test binaries after a failure.",
+              "name": "no_fail_fast",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Select a package by Cargo package spec.",
+              "name": "package",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Use the optimized release profile.",
+              "name": "release",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "default": "",
+              "doc": "Target triple, or empty for Cargo's configured default.",
+              "name": "target",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Select all workspace members.",
+              "name": "workspace",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "description": "What a test run did.",
+            "properties": {
+              "coverage": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/sdk_8_1"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "Coverage of the run; absent unless it was asked for."
+              },
+              "duration_ms": {
+                "description": "Wall time of the run in milliseconds.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failed": {
+                "description": "Tests that failed or errored.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "failures": {
+                "items": {
+                  "$ref": "#/$defs/sdk_8_3"
+                },
+                "type": "array"
+              },
+              "is_passed": {
+                "default": false,
+                "description": "Whether the run finished with no failure.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "default": "",
+                "description": "Tail of the runner's own output.",
+                "type": "string"
+              },
+              "passed": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "skipped": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total": {
+                "description": "Tests the runner executed.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "total",
+              "passed",
+              "failed",
+              "skipped",
+              "duration_ms",
+              "failures",
+              "output",
+              "is_passed",
+              "coverage"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Inspect Rust workspace",
+            "presenter": "generic"
+          },
+          "doc": "List Cargo members, library names, editions, dependencies, features and active compiler.",
+          "id": "workspace",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "A package or workspace directory.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "properties": {
+              "compiler": {
+                "type": "string"
+              },
+              "packages": {
+                "items": {
+                  "$ref": "#/$defs/sdk_9_0"
+                },
+                "type": "array"
+              },
+              "root": {
+                "type": "string"
+              },
+              "target_directory": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "root",
+              "target_directory",
+              "compiler",
+              "packages"
+            ],
+            "type": "object"
+          },
+          "tag": "verification"
         }
       ],
       "namespace": "rs"
