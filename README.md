@@ -1,10 +1,13 @@
 # vis-lang-rust
 
-Install `vis-lang-rust` with **Project** scope in your Rust project. It uses
-the existing Rust toolchain. In an open Vis session, run `/reload`.
+Install from [Extension Center](https://vis.blockether.com/extensions/8c54f383710b043fd91c0870)
+in your Rust project (macOS on Apple silicon):
 
-The private [release](https://github.com/Blockether/vis-lang-rust/releases/latest)
-is for Apple silicon Macs. It is not yet listed in Extension Center.
+```sh
+vis-agent extension install blockether/vis-lang-rust --project
+```
+
+Confirm the install. In an open Vis session, run `/reload`. Vis uses your existing Rust toolchain.
 
 The first `rs.repl_eval` starts Rust automatically. Bindings persist in this
 Vis session and project.
