@@ -121,6 +121,9 @@ impl Repl {
         // A panic costs the expression that raised it, not the bindings before it.
         evaluator.set_preserve_vars_on_panic(true);
         let mut state = evaluator.state();
+        // evcxr excludes incremental crates from the shared cache. The dynamic
+        // REPL crate changes on every call, even on hosts that disable incremental.
+        state.set_build_env("CARGO_INCREMENTAL", "1");
         state.set_cache_bytes(1024 * 1024 * 1024);
         evaluator
             .eval_with_state("", state)

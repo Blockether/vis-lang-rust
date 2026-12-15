@@ -28,6 +28,7 @@ impl Driver {
             )
             .env("EVCXR_TMPDIR", scratch)
             .env("CARGO_BUILD_JOBS", "2")
+            .env("CARGO_INCREMENTAL", "0")
             .envs(std::env::var("VIS_BENCH_OPT_LEVEL").map(|v| ("CARGO_PROFILE_DEV_OPT_LEVEL", v)))
             .stdin(Stdio::piped())
             .spawn()
@@ -85,7 +86,8 @@ fn same_project_different_agents() {
     assert!(result.error.is_empty(), "{result:?}");
     let result = b.eval("let token = 7;");
     assert!(result.error.is_empty(), "{result:?}");
-    assert_eq!(a.eval("token + 1").value, "42");
+    let answer = a.eval("token + 1");
+    assert_eq!(answer.value, "42", "{answer:?}");
     assert!(!b.eval("only_a").error.is_empty());
     let output = a.eval(r#"println!("hello"); eprintln!("warning");"#);
     assert_eq!(output.out, "hello\n");
