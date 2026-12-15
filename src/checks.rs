@@ -98,58 +98,7 @@ impl Tool for FormatTool {
                 }
                 result.changed.push(args.path);
             }
-            vis_extension::encode_result(result)
-        })
-    }
-}
-
-#[derive(Debug, Default, Deserialize, ExtensionArgs)]
-struct LintArgs {
-    /// Crate or workspace directory.
-    #[serde(default)]
-    cwd: String,
-    /// Select a single package instead of Cargo's default members.
-    #[serde(default)]
-    package: String,
-}
-
-pub struct LintTool;
-impl Tool for LintTool {
-    fn id(&self) -> &'static str {
-        "lint_code"
-    }
-    fn namespace(&self) -> Option<&'static str> {
-        Some("rs")
-    }
-    fn declaration(&self) -> vis_extension::Result<Value> {
-        row::<LintArgs, LintResult>(
-            self.id(),
-            "Run cargo clippy without linting dependencies. Pass package to focus on a single crate.",
-            json!({"label":"Lint Rust code","presenter":"lint"}),
-            "verification",
-        )
-    }
-    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
-        Box::pin(async move {
-            let args: LintArgs = vis_extension::decode_args(given)?;
-            let mut argv = vec![
-                "cargo",
-                "clippy",
-                "--locked",
-                "-j2",
-                "--no-deps",
-                "--message-format=json",
-            ];
-            if !args.package.is_empty() {
-                argv.extend(["--package", &args.package]);
-            }
-            let done = run(cx, argv).cwd(directory(cx, &args.cwd).await?).await?;
-            let mut result = diagnostics(&done.out)?;
-            if !done.is_ok() && result.errors == 0 {
-                return Err(failed(format!("cargo clippy failed: {}", done.err.trim())));
-            }
-            result.command = done.command;
-            vis_extension::encode_result(result)
+            crate::encoded(result)
         })
     }
 }

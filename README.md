@@ -17,21 +17,23 @@ await rs.repl_eval(code="let x = 40;")
 print((await rs.repl_eval(code="x + 2"))["value"])  # 42
 ```
 
-Optional: call `await rs.repl_start(background=True)` before other work to
-warm up the compiler. `await rs.repl_stop()` discards the session's Rust state.
+Rust projects warm up in the background on the first relevant Vis block.
+`print(await rs.repl_status())` shows the session. Its `state` is `warming`,
+`ready`, `busy` or `stopped`. `await rs.repl_stop()` discards bindings.
 
-`rs.format_code` uses rustfmt and `rs.lint_code` uses Clippy. Neither starts the REPL.
-
-## Work with Cargo (main branch)
+## Work with Cargo
 
 ```python
-print((await rs.workspace())["packages"])
-await rs.check(workspace=True)
-await rs.test(package="my-crate", filter="parses_input")
-await rs.build(package="my-crate", features=["extra"])
+print(await rs.workspace())
+report = await rs.check(workspace=True)
+print(report["text"])
+print(report["errors"])
+print(await rs.run_tests(package="my-crate", keyword="parses_input"))
+print(await rs.build(package="my-crate", features=["extra"]))
 ```
 
-These tools don't start a REPL. Check, test and build use `--locked -j2`.
+`rs.check` runs Clippy once for both compiler and lint diagnostics.
+`rs.format_code` uses rustfmt. Check, tests and build use `--locked -j2`.
 Pass `cwd` to work in a member directory. The REPL loads workspace libraries
 and ordinary path or crates.io dependencies on first use, e.g. `my_crate::answer()`.
 It resolves dependencies separately from the project's lockfile. Use `:dep`

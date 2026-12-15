@@ -245,9 +245,55 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
         id: id_of(&session.owner, &session.cwd),
         directory: abbreviate_home(&session.cwd),
         command: session.cmd.clone(),
+        state: if !is_running {
+            "stopped"
+        } else if session.stuck {
+            "busy"
+        } else if session.warming {
+            "warming"
+        } else {
+            "ready"
+        }
+        .into(),
         is_running,
         detail: detail.join(" · "),
     }
+}
+
+/// Avoid booting a compiler for unrelated blocks or for status and stop calls.
+pub fn relevant(code: &str) -> bool {
+    code.match_indices("rs.").any(|(i, _)| {
+        !code[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
+            && [
+                "workspace",
+                "check",
+                "format_code",
+                "run_tests",
+                "build",
+                "repl_eval",
+            ]
+            .iter()
+            .any(|name| {
+                code[i + 3..]
+                    .strip_prefix(name)
+                    .is_some_and(|s| s.trim_start().starts_with('('))
+            })
+    })
+}
+
+pub async fn warm(cx: &CallContext) -> Result<(), Error> {
+    let (owner, dir) = directories(cx, "").await?;
+    if !dir.join("Cargo.toml").is_file() {
+        return Ok(());
+    }
+    let id = id_of(&owner, &dir);
+    thread_local! {static ATTEMPTED:RefCell<std::collections::BTreeSet<String>>=const{RefCell::new(std::collections::BTreeSet::new())};}
+    if ATTEMPTED.with(|ids| ids.borrow_mut().insert(id.clone()))
+        && !SESSIONS.with(|s| s.borrow().contains_key(&id))
+    {
+        start(cx, "", true).await?;
+    }
+    Ok(())
 }
 
 /// Start the project's driver, or keep the live one.
@@ -364,6 +410,7 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
         id: id_of(owner, dir),
         directory: abbreviate_home(dir),
         command: Vec::new(),
+        state: "stopped".into(),
         is_running: false,
         detail: detail.into(),
     }
@@ -376,7 +423,13 @@ fn idle_session(owner: &str, dir: &Path, detail: &str) -> ReplSession {
 pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
-    let _lease = Lease::acquire(&id)?;
+    let Ok(_lease) = Lease::acquire(&id) else {
+        return Ok(ReplSession {
+            state: "busy".into(),
+            is_running: true,
+            ..idle_session(&owner, &dir, BUSY)
+        });
+    };
     let found = SESSIONS.with(|sessions| sessions.borrow_mut().remove(&id));
     let Some(mut session) = found else {
         return Ok(idle_session(&owner, &dir, "not running"));
@@ -554,6 +607,12 @@ mod tests {
         assert!(Lease::acquire("a").is_ok());
     }
 
+    #[test]
+    fn automatic_start_is_only_for_rust_work() {
+        assert!(relevant("print(await rs.check())"));
+        assert!(!relevant("await rs.repl_status()"));
+        assert!(!relevant("await others.check()"));
+    }
     #[test]
     fn empty_lines_come_off_a_tail() {
         assert_eq!(tail_lines("a\n\n b \n", 1), [" b "]);

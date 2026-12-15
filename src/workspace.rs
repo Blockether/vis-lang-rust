@@ -112,7 +112,7 @@ impl Tool for WorkspaceTool {
                         .collect(),
                 })
                 .collect();
-            vis_extension::encode_result(Workspace {
+            crate::encoded(Workspace {
                 root: text(&meta["workspace_root"]),
                 target_directory: text(&meta["target_directory"]),
                 compiler: rustc.out.trim().into(),

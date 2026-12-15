@@ -112,9 +112,11 @@ print('PASS')""")
     assert path.read_text() == source
     run("""r = await rs.format_code(path='src/lib.rs', is_written=True)
 assert r['is_written'], r
-r = await rs.lint_code(package='sample')
+r = await rs.check(package='sample')
 assert not r['is_clean'] and any(d['rule'].startswith('clippy::') for d in r['diagnostics']), r
-assert not (await rs.repl_status())['is_running']
+status=await rs.repl_status()
+assert status['state'] in ('warming','ready') and status['is_running'], status
+assert status['state'] in status['text'], status
 print('PASS')""")
     assert path.read_text() != source
     print('rustfmt and clippy passed', flush=True)
@@ -123,18 +125,22 @@ print('PASS')""")
 assert w['packages'][0]['libraries'] == ['sample'], w
 c = await rs.check(workspace=True)
 assert c['errors'] == 0, c
-t = await rs.test(package='sample', filter='works', exact=True)
+t = await rs.run_tests(package='sample', keyword='works', exact=True)
 assert t['passed'] == 1 and t['is_passed'], t
+assert t['passed']==1 and 'passed' in t['text'], t
 b = await rs.build(package='sample')
 assert b['is_built'] and b['artifacts'], b
-assert not (await rs.repl_status())['is_running']
+status=await rs.repl_status()
+assert status['state'] in ('warming','ready') and status['is_running'], status
+assert status['state'] in status['text'], status
 print('PASS')""")
     print('cargo workspace/check/test/build passed',flush=True)
     run("""r = await rs.repl_eval(code='sample::answer()')
 assert r['value'] == '42', r
 r = await rs.repl_eval(code='sample::answer() + 1')
 assert r['value'] == '43', r
-await rs.repl_stop()
+stopped=await rs.repl_stop()
+assert stopped['state']=='stopped', stopped
 print('PASS')""")
     print('project imports passed',flush=True)
     member = project / 'helper'
@@ -148,10 +154,11 @@ print('PASS')""")
 assert {p['name'] for p in w['packages']} == {'helper-lib','sample'}, w
 r=await rs.repl_eval(code='renamed::add(41)')
 assert r['value']=='42',r
-await rs.repl_stop()
+stopped=await rs.repl_stop()
+assert stopped['state']=='stopped', stopped
 print('PASS')""")
     path.write_text('#[test] fn broken(){ panic!("expected failure"); }')
-    run("""t=await rs.test(package='sample')
+    run("""t=await rs.run_tests(package='sample')
 assert not t['is_passed'] and t['failed']==1 and t['failures'][0]['test']=='broken', t
 print('PASS')""")
     path.write_text('fn broken() {let _: bool = 1;}')

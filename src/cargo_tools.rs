@@ -86,7 +86,7 @@ struct TestArgs {
     cargo: CargoArgs,
     /// Run tests whose name contains this text.
     #[serde(default)]
-    filter: String,
+    keyword: String,
     /// Match the full test name instead of a substring.
     #[serde(default)]
     exact: bool,
@@ -97,17 +97,17 @@ struct TestArgs {
 
 impl TestArgs {
     fn argv(&self) -> Result<Vec<String>, Error> {
-        if self.filter.starts_with('-') || (self.exact && self.filter.is_empty()) {
+        if self.keyword.starts_with('-') || (self.exact && self.keyword.is_empty()) {
             return Err(failed(
-                "Pass a test name as filter; exact requires a filter",
+                "Pass a test name as keyword; exact requires a keyword",
             ));
         }
         let mut argv = self.cargo.argv("test");
         if self.no_fail_fast {
             argv.push("--no-fail-fast".into());
         }
-        if !self.filter.is_empty() {
-            argv.extend(["--".into(), self.filter.clone()]);
+        if !self.keyword.is_empty() {
+            argv.extend(["--".into(), self.keyword.clone()]);
             if self.exact {
                 argv.push("--exact".into());
             }
@@ -127,7 +127,7 @@ impl Tool for CheckTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<CargoArgs, LintResult>(
             self.id(),
-            "Type-check Rust with Cargo without building binaries.",
+            "Check Rust types and lint the selected project with Clippy.",
             json!({"label":"Check Rust project","presenter":"lint"}),
             "verification",
         )
@@ -135,18 +135,20 @@ impl Tool for CheckTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
-            let done = args.run(cx, args.argv("check")).await?;
+            let mut argv = args.argv("clippy");
+            argv.push("--no-deps".into());
+            let done = args.run(cx, argv).await?;
             let parsed = CargoOutput::parse(&done.out);
             let mut result = diagnostics(&parsed.messages)?;
             if !done.is_ok() && result.errors == 0 {
                 return Err(failed(format!(
-                    "cargo check exited with {}: {}",
+                    "cargo clippy exited with {}: {}",
                     done.exit_code,
                     output_tail(&done.err, &parsed.text)
                 )));
             }
             result.command = done.command;
-            vis_extension::encode_result(result)
+            crate::encoded(result)
         })
     }
 }
@@ -154,7 +156,7 @@ impl Tool for CheckTool {
 pub struct TestTool;
 impl Tool for TestTool {
     fn id(&self) -> &'static str {
-        "test"
+        "run_tests"
     }
     fn namespace(&self) -> Option<&'static str> {
         Some("rs")
@@ -162,7 +164,7 @@ impl Tool for TestTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<TestArgs, TestResult>(
             self.id(),
-            "Run Rust tests with Cargo. Pass filter to select test names.",
+            "Run Rust tests with Cargo. Pass keyword to select test names.",
             json!({"label":"Test Rust project","presenter":"tests"}),
             "verification",
         )
@@ -171,7 +173,7 @@ impl Tool for TestTool {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
             let done = args.cargo.run(cx, args.argv()?).await?;
-            vis_extension::encode_result(test_result(&done))
+            crate::encoded(test_result(&done))
         })
     }
 }
@@ -196,7 +198,7 @@ impl Tool for BuildTool {
         Box::pin(async move {
             let args: CargoArgs = vis_extension::decode_args(given)?;
             let done = args.run(cx, args.argv("build")).await?;
-            vis_extension::encode_result(build_result(&args, &done)?)
+            crate::encoded(build_result(&args, &done)?)
         })
     }
 }
@@ -385,7 +387,7 @@ mod tests {
         let args: TestArgs = vis_extension::decode_args(json!({
             "cwd": "member", "package": "member", "workspace": true,
             "features": ["member/serde", "cli"], "no_default_features": true,
-            "filter": "tests::works", "exact": true, "no_fail_fast": true,
+            "keyword": "tests::works", "exact": true, "no_fail_fast": true,
         }))
         .unwrap();
         assert_eq!(args.cargo.cwd, "member");
@@ -410,7 +412,7 @@ mod tests {
         );
         let declaration = TestTool.declaration().unwrap();
         let parameters = declaration["parameters"].as_array().unwrap();
-        for name in ["cwd", "package", "workspace", "features", "filter"] {
+        for name in ["cwd", "package", "workspace", "features", "keyword"] {
             assert!(
                 parameters.iter().any(|param| param["name"] == name),
                 "missing {name}"
@@ -418,7 +420,7 @@ mod tests {
         }
         assert!(
             TestArgs {
-                filter: "--list".into(),
+                keyword: "--list".into(),
                 ..Default::default()
             }
             .argv()

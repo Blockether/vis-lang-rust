@@ -12,15 +12,26 @@ use serde_json::json;
 use std::path::Path;
 use vis_extension::Extension;
 
+fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::Value> {
+    vis_extension::encode_result(result).map(vis_lang::present)
+}
+
 fn serve() -> vis_extension::Result<()> {
     let extension = Extension::new()
-        .prompt("Use rs.repl_eval directly. To overlap compiler startup with other work, call rs.repl_start(background=True) first. Bindings persist in this session. Use rs.workspace for Cargo members. Library paths load on demand. Use rs.check, rs.test and rs.build without starting a REPL. Stop with rs.repl_stop. Use rs.format_code and rs.lint_code separately; neither starts the REPL.")
+        .prompt("Use rs.repl_eval directly. To overlap compiler startup with other work, call rs.repl_start(background=True) first. Bindings persist in this session. Use rs.workspace for Cargo members. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Print results directly. Rust projects warm automatically. Stop with rs.repl_stop.")
         .tool(workspace::WorkspaceTool)
         .tool(cargo_tools::CheckTool)
         .tool(cargo_tools::TestTool)
         .tool(cargo_tools::BuildTool)
         .tool(checks::FormatTool)
-        .tool(checks::LintTool)
+        .hook("before_block", |cx, payload| {
+            Box::pin(async move {
+                if let Some(code)=payload["args"][0].as_str() && repl::relevant(code) {
+                    let _ = repl::warm(cx).await;
+                }
+                Ok(json!(null))
+            })
+        })
         .tool(tools::ReplStartTool)
         .tool(tools::ReplStatusTool)
         .tool(tools::ReplStopTool)
@@ -32,7 +43,7 @@ fn serve() -> vis_extension::Result<()> {
         "description": "Workspace-aware Rust REPL, Cargo checks, tests, builds, rustfmt and Clippy.",
         "category": "tools", "alias": "rs",
         "permissions": {"files":[{"path":"${workspace}", "mode":"read_write", "reason":"Run Rust code in the project directory."}]},
-        "skills": [], "hooks": [],
+        "skills": [], "hooks": [{"id":"before_block", "handler":"before_block", "phase":"before", "ops":["py3"]}],
         "implementations": {"native":{"entry":"bin/vis-lang-rust","protocol":{"min":1,"max":1}}}
     });
     if vis_extension::manifest::command(&extension, metadata, Path::new("vis-extension.json"))? {

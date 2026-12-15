@@ -213,101 +213,7 @@
       ],
       "type": "string"
     },
-    "sdk_3_0": {
-      "properties": {
-        "column": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "path": {
-          "type": "string"
-        },
-        "position": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "position",
-        "path",
-        "line",
-        "column"
-      ],
-      "type": "object"
-    },
-    "sdk_3_1": {
-      "description": "One located finding from a linter, compiler or formatter.",
-      "properties": {
-        "also": {
-          "items": {
-            "$ref": "#/$defs/sdk_3_0"
-          },
-          "type": "array"
-        },
-        "column": {
-          "description": "1-based column, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "level": {
-          "$ref": "#/$defs/sdk_3_2"
-        },
-        "line": {
-          "description": "1-based line, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "message": {
-          "description": "What the tool reported.",
-          "type": "string"
-        },
-        "path": {
-          "description": "File the finding is about; empty for a source string.",
-          "type": "string"
-        },
-        "rule": {
-          "default": "",
-          "description": "Rule that fired; empty when the tool names none.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "line",
-        "column",
-        "level",
-        "message",
-        "rule"
-      ],
-      "type": "object"
-    },
-    "sdk_3_2": {
-      "description": "How bad a finding is.",
-      "enum": [
-        "error",
-        "warning",
-        "info"
-      ],
-      "type": "string"
-    },
-    "sdk_8_0": {
+    "sdk_7_0": {
       "description": "A place that never ran.",
       "properties": {
         "detail": {
@@ -339,7 +245,7 @@
       ],
       "type": "object"
     },
-    "sdk_8_1": {
+    "sdk_7_1": {
       "description": "Coverage of one test run.",
       "properties": {
         "branches_covered": {
@@ -362,7 +268,7 @@
         "files": {
           "description": "Measured files, least covered first.",
           "items": {
-            "$ref": "#/$defs/sdk_8_2"
+            "$ref": "#/$defs/sdk_7_2"
           },
           "type": "array"
         },
@@ -396,7 +302,7 @@
       ],
       "type": "object"
     },
-    "sdk_8_2": {
+    "sdk_7_2": {
       "description": "How much of one source file the tests ran, and where they did not.",
       "properties": {
         "branches_covered": {
@@ -421,7 +327,7 @@
           "default": [],
           "description": "Places that never ran, in line order.",
           "items": {
-            "$ref": "#/$defs/sdk_8_0"
+            "$ref": "#/$defs/sdk_7_0"
           },
           "type": "array"
         },
@@ -445,12 +351,12 @@
       ],
       "type": "object"
     },
-    "sdk_8_3": {
+    "sdk_7_3": {
       "description": "One failing test.",
       "properties": {
         "also": {
           "items": {
-            "$ref": "#/$defs/sdk_8_4"
+            "$ref": "#/$defs/sdk_7_4"
           },
           "type": "array"
         },
@@ -489,7 +395,7 @@
       ],
       "type": "object"
     },
-    "sdk_8_4": {
+    "sdk_7_4": {
       "properties": {
         "line": {
           "format": "uint32",
@@ -516,7 +422,7 @@
       ],
       "type": "object"
     },
-    "sdk_9_0": {
+    "sdk_8_0": {
       "properties": {
         "dependencies": {
           "items": {
@@ -704,7 +610,7 @@
             "label": "Check Rust project",
             "presenter": "lint"
           },
-          "doc": "Type-check Rust with Cargo without building binaries.",
+          "doc": "Check Rust types and lint the selected project with Clippy.",
           "id": "check",
           "parameters": [
             {
@@ -953,90 +859,6 @@
         },
         {
           "activity": {
-            "label": "Lint Rust code",
-            "presenter": "lint"
-          },
-          "doc": "Run cargo clippy without linting dependencies. Pass package to focus on a single crate.",
-          "id": "lint_code",
-          "parameters": [
-            {
-              "default": "",
-              "doc": "Crate or workspace directory.",
-              "name": "cwd",
-              "required": false,
-              "type": "string"
-            },
-            {
-              "default": "",
-              "doc": "Select a single package instead of Cargo's default members.",
-              "name": "package",
-              "required": false,
-              "type": "string"
-            }
-          ],
-          "result": {
-            "description": "What a linter found.",
-            "properties": {
-              "chosen_by": {
-                "default": "",
-                "type": "string"
-              },
-              "command": {
-                "default": [],
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "diagnostics": {
-                "description": "The findings, in file order.",
-                "items": {
-                  "$ref": "#/$defs/sdk_3_1"
-                },
-                "type": "array"
-              },
-              "errors": {
-                "description": "Findings at error level.",
-                "format": "uint32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "files": {
-                "description": "Number of files the linter read.",
-                "format": "uint32",
-                "minimum": 0,
-                "type": "integer"
-              },
-              "is_clean": {
-                "description": "Whether the linter reported nothing at all.",
-                "type": "boolean"
-              },
-              "language": {
-                "type": "string"
-              },
-              "warnings": {
-                "description": "Findings at warning level.",
-                "format": "uint32",
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "language",
-              "files",
-              "errors",
-              "warnings",
-              "diagnostics",
-              "is_clean",
-              "command",
-              "chosen_by"
-            ],
-            "type": "object"
-          },
-          "tag": "verification"
-        },
-        {
-          "activity": {
             "label": "Evaluate in Rust REPL",
             "presenter": "repl"
           },
@@ -1181,6 +1003,10 @@
               },
               "language": {
                 "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
               }
             },
             "required": [
@@ -1188,6 +1014,7 @@
               "id",
               "directory",
               "command",
+              "state",
               "is_running",
               "detail"
             ],
@@ -1240,6 +1067,10 @@
               },
               "language": {
                 "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
               }
             },
             "required": [
@@ -1247,6 +1078,7 @@
               "id",
               "directory",
               "command",
+              "state",
               "is_running",
               "detail"
             ],
@@ -1299,6 +1131,10 @@
               },
               "language": {
                 "type": "string"
+              },
+              "state": {
+                "description": "One of warming, ready, busy or stopped.",
+                "type": "string"
               }
             },
             "required": [
@@ -1306,6 +1142,7 @@
               "id",
               "directory",
               "command",
+              "state",
               "is_running",
               "detail"
             ],
@@ -1318,8 +1155,8 @@
             "label": "Test Rust project",
             "presenter": "tests"
           },
-          "doc": "Run Rust tests with Cargo. Pass filter to select test names.",
-          "id": "test",
+          "doc": "Run Rust tests with Cargo. Pass keyword to select test names.",
+          "id": "run_tests",
           "parameters": [
             {
               "default": false,
@@ -1359,7 +1196,7 @@
             {
               "default": "",
               "doc": "Run tests whose name contains this text.",
-              "name": "filter",
+              "name": "keyword",
               "required": false,
               "type": "string"
             },
@@ -1412,7 +1249,7 @@
               "coverage": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/sdk_8_1"
+                    "$ref": "#/$defs/sdk_7_1"
                   },
                   {
                     "type": "null"
@@ -1435,7 +1272,7 @@
               },
               "failures": {
                 "items": {
-                  "$ref": "#/$defs/sdk_8_3"
+                  "$ref": "#/$defs/sdk_7_3"
                 },
                 "type": "array"
               },
@@ -1508,7 +1345,7 @@
               },
               "packages": {
                 "items": {
-                  "$ref": "#/$defs/sdk_9_0"
+                  "$ref": "#/$defs/sdk_8_0"
                 },
                 "type": "array"
               },
@@ -1533,7 +1370,16 @@
       "namespace": "rs"
     }
   ],
-  "hooks": [],
+  "hooks": [
+    {
+      "handler": "before_block",
+      "id": "before_block",
+      "ops": [
+        "py3"
+      ],
+      "phase": "before"
+    }
+  ],
   "implementations": {
     "native": {
       "entry": "bin/vis-lang-rust",
@@ -1555,5 +1401,5 @@
   },
   "skills": [],
   "tools": [],
-  "version": "0.1.1"
+  "version": "0.2.0"
 }
