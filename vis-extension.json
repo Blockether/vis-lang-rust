@@ -1,0 +1,308 @@
+{
+  "alias": "rs",
+  "category": "tools",
+  "contract_version": 2,
+  "description": "Persistent Rust REPL powered by evcxr.",
+  "groups": [
+    {
+      "methods": [
+        {
+          "activity": {
+            "label": "Evaluate in Rust REPL",
+            "presenter": "repl"
+          },
+          "doc": "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Start with repl_start.",
+          "id": "repl_eval",
+          "parameters": [
+            {
+              "aliases": [
+                "source"
+              ],
+              "default": "",
+              "doc": "Rust source to evaluate.",
+              "name": "code",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": null,
+              "doc": "Milliseconds to wait for the answer.",
+              "name": "timeout_ms",
+              "required": false,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "result": {
+            "description": "One evaluation in a kept REPL.",
+            "properties": {
+              "code": {
+                "default": "",
+                "description": "The evaluated code, pretty-printed when it parses.",
+                "type": "string"
+              },
+              "duration_ms": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "error": {
+                "description": "Error text; empty when the evaluation succeeded.",
+                "type": "string"
+              },
+              "id": {
+                "description": "Stable id of the REPL, usually its project directory.",
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the REPL is still available.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              },
+              "output": {
+                "description": "Anything the evaluation printed.",
+                "type": "string"
+              },
+              "repairs": {
+                "default": [],
+                "description": "Structural repairs made to the code before it was evaluated.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "value": {
+                "description": "Printed value of the last expression.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "value",
+              "output",
+              "error",
+              "duration_ms",
+              "is_running",
+              "code",
+              "repairs"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Start Rust REPL",
+            "presenter": "generic"
+          },
+          "doc": "Start a Rust REPL for this session and directory, or keep the current one.",
+          "id": "repl_start",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
+            "label": "Check Rust REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Check whether this session has a live Rust REPL in this directory.",
+          "id": "repl_status",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
+            "label": "Stop Rust REPL",
+            "presenter": "generic",
+            "show_start": false
+          },
+          "doc": "Stop this session's Rust REPL in this directory and discard its state.",
+          "id": "repl_stop",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "description": "A kept REPL process.",
+            "properties": {
+              "command": {
+                "description": "Command that launched it.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "detail": {
+                "default": "",
+                "description": "What happened, for the transcript.",
+                "type": "string"
+              },
+              "directory": {
+                "description": "Directory the REPL runs in.",
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "is_running": {
+                "description": "Whether the process is alive now.",
+                "type": "boolean"
+              },
+              "language": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "language",
+              "id",
+              "directory",
+              "command",
+              "is_running",
+              "detail"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        }
+      ],
+      "namespace": "rs"
+    }
+  ],
+  "hooks": [],
+  "implementations": {
+    "native": {
+      "entry": "bin/vis-lang-rust",
+      "protocol": {
+        "max": 1,
+        "min": 1
+      }
+    }
+  },
+  "name": "vis-lang-rust",
+  "permissions": {
+    "files": [
+      {
+        "mode": "read_write",
+        "path": "${workspace}",
+        "reason": "Run Rust code in the project directory."
+      }
+    ]
+  },
+  "skills": [],
+  "tools": [],
+  "version": "0.1.0"
+}
