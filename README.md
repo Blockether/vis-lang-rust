@@ -1,7 +1,7 @@
 # vis-lang-rust
 
 Install from [Extension Center](https://vis.blockether.com/extensions/8c54f383710b043fd91c0870)
-in your Rust project (macOS on Apple silicon):
+in your Rust project:
 
 ```sh
 vis-agent extension install blockether/vis-lang-rust --project
