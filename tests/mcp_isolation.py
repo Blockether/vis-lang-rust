@@ -172,6 +172,62 @@ print('PASS')""")
     print('workspace alias, features, failing tests and diagnostics passed',flush=True)
 
 
+def coordination(project, a, b):
+    def git(*args):
+        subprocess.run(['git', *args], cwd=project, check=True, stdout=subprocess.DEVNULL)
+
+    (project / '.gitignore').write_text('/target/\n')
+    (project / 'Cargo.toml').write_text('[workspace]\nresolver = "3"\nmembers = ["base", "client", "other"]\n')
+    for name in ['base', 'client', 'other']:
+        src = project / name / 'src'
+        src.mkdir(parents=True)
+        manifest = f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n'
+        if name == 'client':
+            manifest += '[dependencies]\nbase={path="../base"}\n'
+        src.parent.joinpath('Cargo.toml').write_text(manifest)
+        src.joinpath('lib.rs').write_text({
+            'base': '#[test] fn works() {}',
+            'client': '#[test] fn uses_base() {}',
+            'other': '#[test] fn must_not_run() { panic!("unrelated"); }',
+        }[name])
+    subprocess.run(['cargo', 'generate-lockfile', '--offline'], cwd=project, check=True)
+    git('init')
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture')
+    a("""clean = await rs.affected()
+assert clean['complete'] and clean['paths'] == [], clean
+r = await rs.repl_eval(code='let marker = 41;')
+assert not r['error'], r
+keep = await rs.repl_refresh()
+assert not keep['restart_required'] and not keep['restarted'], keep
+print('PASS')""")
+    b("""r = await rs.repl_eval(code='let marker = 7;')
+assert not r['error'], r
+print('PASS')""")
+    (project / 'base/src/lib.rs').write_text('#[test] fn changed() {}')
+    b("""scope = await rs.affected()
+assert scope['complete'] and not scope['workspace'], scope
+assert scope['packages'] == ['base', 'client'] and scope['paths'] == ['base/src/lib.rs'], scope
+tests = await rs.run_tests(affected=True)
+assert tests['passed'] == 2 and tests['is_passed'], tests
+queue = await rs.build_status()
+assert not queue['active'] and not queue['waiting'], queue
+print('PASS')""")
+    a("""stale = await rs.repl_refresh()
+assert stale['restart_required'] and not stale['restarted'], stale
+r = await rs.repl_eval(code='marker')
+assert r['value'] == '41', r
+fresh = await rs.repl_refresh(restart=True)
+assert fresh['restarted'] and not fresh['restart_required'], fresh
+r = await rs.repl_eval(code='marker')
+assert r['error'], r
+print('PASS')""")
+    b("""r = await rs.repl_eval(code='marker')
+assert r['value'] == '7', r
+print('PASS')""")
+    print('affected scope and refresh consent passed across Rust sessions', flush=True)
+
+
 if __name__ == '__main__':
     home = Path(os.environ['VIS_HOME']).resolve()
     with tempfile.TemporaryDirectory() as project, ExitStack() as stack:
@@ -179,6 +235,9 @@ if __name__ == '__main__':
         for run in agents:
             run("print('PASS')")  # Boot the Vis session outside the timed section.
         for lang in sys.argv[1:] or ['rs']:
+            if lang == 'coordination':
+                coordination(Path(project), *agents)
+                continue
             if lang == 'checks':
                 check_tools(Path(project), agents[0])
                 continue

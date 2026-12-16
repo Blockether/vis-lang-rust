@@ -100,6 +100,83 @@ impl Tool for ReplStatusTool {
     }
 }
 
+#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+struct RefreshArgs {
+    /// Project directory the REPL runs in.
+    #[serde(default)]
+    cwd: String,
+    /// Allow a stale REPL to restart and lose its bindings.
+    #[serde(default)]
+    restart: bool,
+}
+
+pub struct ReplRefreshTool;
+impl Tool for ReplRefreshTool {
+    fn id(&self) -> &'static str {
+        "repl_refresh"
+    }
+    fn namespace(&self) -> Option<&'static str> {
+        Some("rs")
+    }
+    fn declaration(&self) -> vis_extension::Result<Value> {
+        row::<RefreshArgs, repl::RefreshResult>(
+            self.id(),
+            "Check whether the live Rust REPL is current. Keep bindings unless a restart is needed and restart=True explicitly permits discarding them.",
+            json!({"label":"Refresh Rust REPL","presenter":"generic"}),
+            "mutation",
+        )
+    }
+    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            let args: RefreshArgs = vis_extension::decode_args(given)?;
+            crate::encoded(repl::refresh(cx, &args.cwd, args.restart).await?)
+        })
+    }
+}
+
+#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+struct BuildStatusArgs {}
+
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct BuildStatus {
+    active: bool,
+    waiting: usize,
+    workers: usize,
+}
+
+pub struct BuildStatusTool;
+impl Tool for BuildStatusTool {
+    fn id(&self) -> &'static str {
+        "build_status"
+    }
+    fn namespace(&self) -> Option<&'static str> {
+        Some("rs")
+    }
+    fn declaration(&self) -> vis_extension::Result<Value> {
+        row::<BuildStatusArgs, BuildStatus>(
+            self.id(),
+            "Show aggregate build queue counts for this checkout.",
+            json!({"label":"Inspect Rust build queue","presenter":"generic"}),
+            "observation",
+        )
+    }
+    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            let _: BuildStatusArgs = vis_extension::decode_args(given)?;
+            let vis_lang::BuildStatus {
+                active,
+                waiting,
+                workers,
+            } = vis_lang::build_status(cx).await?;
+            crate::encoded(BuildStatus {
+                active,
+                waiting,
+                workers,
+            })
+        })
+    }
+}
+
 /// Stop a directory's REPL. Safe when none is running.
 pub struct ReplStopTool;
 

@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::Serialize;
 use serde_json::Value;
 use vis_extension::{CallContext, Error, services::ShellHandle};
 use vis_lang::{ReplResult, ReplSession};
@@ -47,6 +48,7 @@ struct Session {
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
     warming: bool,
+    revision: Option<String>,
 }
 
 thread_local! {
@@ -307,7 +309,8 @@ pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<Repl
     let existing = take_live(&id, cx);
     let mut session = match existing {
         Some(session) => session,
-        _ => launch(cx, owner, dir, background).await?,
+        None if background => launch(cx, owner, dir, true).await?,
+        None => launch_foreground(cx, owner, dir).await?,
     };
     if !background && session.warming {
         await_startup(cx, &mut session).await?;
@@ -322,6 +325,18 @@ pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<Repl
     Ok(result)
 }
 
+async fn launch_foreground(
+    cx: &CallContext,
+    owner: String,
+    dir: PathBuf,
+) -> Result<Session, Error> {
+    vis_lang::acquire_build(cx, true).await?;
+    let mut session = launch(cx, owner, dir, false).await?;
+    await_startup(cx, &mut session).await?;
+    vis_lang::release_build(cx).await?;
+    Ok(session)
+}
+
 async fn launch(
     cx: &CallContext,
     owner: String,
@@ -329,6 +344,7 @@ async fn launch(
     preheat: bool,
 ) -> Result<Session, Error> {
     let id = id_of(&owner, &dir);
+    let snapshot = vis_lang::affected(cx).await?;
     let place = rendezvous(cx, &id).await?;
     let exe = std::env::current_exe().map_err(|error| {
         errors::failed(format!(
@@ -349,7 +365,6 @@ async fn launch(
         .cwd(dir.to_string_lossy())
         .env("VIS_RS_PORT", listener.local_addr()?.port().to_string())
         .env("EVCXR_TMPDIR", scratch)
-        .env("CARGO_BUILD_JOBS", "2")
         .env("VIS_RS_PREHEAT", if preheat { "1" } else { "0" })
         .env("VIS_LANG_IDLE_S", limit.to_string())
         .stdin_open(true)
@@ -376,6 +391,7 @@ async fn launch(
         cmd: vec![exe, DRIVER_ARG.to_owned()],
         stuck: false,
         warming: true,
+        revision: snapshot.complete.then_some(snapshot.revision),
     })
 }
 
@@ -482,6 +498,76 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     Ok(answer)
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct RefreshResult {
+    session: ReplSession,
+    revision: String,
+    restart_required: bool,
+    restarted: bool,
+}
+
+fn needs_restart(revision: Option<&str>, snapshot: &vis_lang::Affected) -> bool {
+    !snapshot.complete || revision != Some(snapshot.revision.as_str())
+}
+
+/// Keep bindings if the revision is unchanged. Only restart with consent.
+pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<RefreshResult, Error> {
+    let (owner, dir) = directories(cx, cwd).await?;
+    let id = id_of(&owner, &dir);
+    let _lease = Lease::acquire(&id)?;
+    let snapshot = vis_lang::affected(cx).await?;
+    // Leave the driver in the map while waiting for the host build slot. A
+    // cancelled refresh must not accidentally drop the live session.
+    let status = SESSIONS.with(|sessions| {
+        let mut sessions = sessions.borrow_mut();
+        let session = sessions.get_mut(&id)?;
+        if session.channel.closed() || !session.is_alive(cx) {
+            sessions.remove(&id);
+            return None;
+        }
+        let stale = needs_restart(session.revision.as_deref(), &snapshot);
+        let detail = if stale {
+            "Refresh requires a restart: rs.repl_refresh(restart=True) discards all bindings."
+        } else if session.warming {
+            "warming"
+        } else {
+            "unchanged; bindings kept"
+        };
+        Some((stale, session_of(session, true, detail)))
+    });
+    let Some((restart_required, session)) = status else {
+        return Ok(RefreshResult {
+            session: idle_session(&owner, &dir, "not running"),
+            revision: snapshot.revision,
+            restart_required: false,
+            restarted: false,
+        });
+    };
+    if !(restart && restart_required) {
+        return Ok(RefreshResult {
+            session,
+            revision: snapshot.revision,
+            restart_required,
+            restarted: false,
+        });
+    }
+    vis_lang::acquire_build(cx, true).await?;
+    if let Some(old) = take_live(&id, cx)
+        && let Some(handle) = old.handle
+    {
+        handle.attach(cx).cancel().await?;
+    }
+    let session = launch_foreground(cx, owner, dir).await?;
+    let answer = RefreshResult {
+        session: session_of(&session, true, "restarted; previous bindings discarded"),
+        revision: session.revision.clone().unwrap_or_default(),
+        restart_required: false,
+        restarted: true,
+    };
+    SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
+    Ok(answer)
+}
+
 /// Evaluate `code` in the live driver, keeping its state between calls.
 ///
 /// # Errors
@@ -499,7 +585,7 @@ pub async fn eval(
     let existing = take_live(&id, cx);
     let mut session = match existing {
         Some(session) => session,
-        None => launch(cx, owner, dir, false).await?,
+        None => launch_foreground(cx, owner, dir).await?,
     };
     if session.warming {
         await_startup(cx, &mut session).await?;
@@ -588,6 +674,20 @@ fn result_of(session: &Session, answer: &Reply, code: &str, began: Instant) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_known_unchanged_revision_can_keep_fresh_bindings() {
+        let mut snapshot = vis_lang::Affected {
+            revision: "a".into(),
+            paths: vec![],
+            complete: true,
+        };
+        assert!(!needs_restart(Some("a"), &snapshot));
+        assert!(needs_restart(Some("b"), &snapshot));
+        assert!(needs_restart(None, &snapshot));
+        snapshot.complete = false;
+        assert!(needs_restart(Some("a"), &snapshot));
+    }
 
     #[test]
     fn a_repl_belongs_to_one_session_and_one_project() {

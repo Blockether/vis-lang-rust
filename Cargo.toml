@@ -1,9 +1,11 @@
 [package]
 name = "vis-lang-rust"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+
+[workspace]
 
 [dependencies]
 anyhow = "1"
@@ -15,5 +17,5 @@ toml = "1"
 evcxr = "=0.23.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-vis-extension = { git = "https://github.com/Blockether/vis", rev = "7fcc630fd7c3832affefd9dcaf0f5334437bf36a" }
-vis-lang = { git = "https://github.com/Blockether/vis", rev = "7fcc630fd7c3832affefd9dcaf0f5334437bf36a", features = ["manifest"] }
+vis-extension = { git = "https://github.com/Blockether/vis", rev = "87bf80b4bcbbbc4bcec039e20b9050df5e3c819f" }
+vis-lang = { git = "https://github.com/Blockether/vis", rev = "87bf80b4bcbbbc4bcec039e20b9050df5e3c819f", features = ["manifest"] }

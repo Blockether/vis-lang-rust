@@ -39,11 +39,21 @@ in memory. Pass either `paths` or `source`, not both. `paths` takes a file or a 
 files relative to `cwd`. Only `.rs` files are accepted. The result
 reports whether files were written in `is_written`.
 
-Check, tests and build use `--locked -j2`.
+`rs.affected()` lists changed paths, their revision and the affected workspace
+packages. `rs.run_tests(affected=True)` tests those packages and their
+reverse dependencies. An incomplete snapshot or unknown scope selects the
+workspace. A clean snapshot runs no tests. If the checkout changes during the
+run, rerun affected tests.
+
+Cargo checks, tests, builds and foreground REPL startup wait for a gateway
+build slot. `rs.build_status()` shows the queue. Background warm-up and REPL
+evaluation do not hold slots.
 Pass `cwd` to work in a member directory. The REPL loads workspace libraries
 and ordinary path or crates.io dependencies on first use, e.g. `my_crate::answer()`.
 It resolves dependencies separately from the project's lockfile. Use `:dep`
-for other sources. Restart the REPL after changing manifests.
+for other sources. `rs.repl_refresh()` checks whether the checkout changed
+since the REPL started. When Rust needs a restart, it leaves your bindings
+alone unless you pass `restart=True`. Restarting discards them.
 
 Each REPL has private bindings and build files. evcxr shares up to 1 GiB of
 compiled dependency artifacts. Evaluate `:cache` to see hits.

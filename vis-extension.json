@@ -1,219 +1,6 @@
 {
   "$defs": {
-    "sdk_0_0": {
-      "description": "One file a build wrote.",
-      "properties": {
-        "kind": {
-          "description": "What it is: wheel, sdist, jar, uberjar, binary or archive.",
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "size_bytes": {
-          "default": 0,
-          "description": "Size of the file in bytes, or 0 when unknown.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "path",
-        "kind",
-        "size_bytes"
-      ],
-      "type": "object"
-    },
-    "sdk_0_1": {
-      "properties": {
-        "column": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "path": {
-          "type": "string"
-        },
-        "position": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "position",
-        "path",
-        "line",
-        "column"
-      ],
-      "type": "object"
-    },
-    "sdk_0_2": {
-      "description": "One located finding from a linter, compiler or formatter.",
-      "properties": {
-        "also": {
-          "items": {
-            "$ref": "#/$defs/sdk_0_1"
-          },
-          "type": "array"
-        },
-        "column": {
-          "description": "1-based column, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "level": {
-          "$ref": "#/$defs/sdk_0_3"
-        },
-        "line": {
-          "description": "1-based line, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "message": {
-          "description": "What the tool reported.",
-          "type": "string"
-        },
-        "path": {
-          "description": "File the finding is about; empty for a source string.",
-          "type": "string"
-        },
-        "rule": {
-          "default": "",
-          "description": "Rule that fired; empty when the tool names none.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "line",
-        "column",
-        "level",
-        "message",
-        "rule"
-      ],
-      "type": "object"
-    },
-    "sdk_0_3": {
-      "description": "How bad a finding is.",
-      "enum": [
-        "error",
-        "warning",
-        "info"
-      ],
-      "type": "string"
-    },
-    "sdk_1_0": {
-      "properties": {
-        "column": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "path": {
-          "type": "string"
-        },
-        "position": {
-          "format": "uint",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "position",
-        "path",
-        "line",
-        "column"
-      ],
-      "type": "object"
-    },
-    "sdk_1_1": {
-      "description": "One located finding from a linter, compiler or formatter.",
-      "properties": {
-        "also": {
-          "items": {
-            "$ref": "#/$defs/sdk_1_0"
-          },
-          "type": "array"
-        },
-        "column": {
-          "description": "1-based column, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "count": {
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "level": {
-          "$ref": "#/$defs/sdk_1_2"
-        },
-        "line": {
-          "description": "1-based line, or 0 when the tool located nothing.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "message": {
-          "description": "What the tool reported.",
-          "type": "string"
-        },
-        "path": {
-          "description": "File the finding is about; empty for a source string.",
-          "type": "string"
-        },
-        "rule": {
-          "default": "",
-          "description": "Rule that fired; empty when the tool names none.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "line",
-        "column",
-        "level",
-        "message",
-        "rule"
-      ],
-      "type": "object"
-    },
-    "sdk_1_2": {
-      "description": "How bad a finding is.",
-      "enum": [
-        "error",
-        "warning",
-        "info"
-      ],
-      "type": "string"
-    },
-    "sdk_7_0": {
+    "sdk_10_0": {
       "description": "A place that never ran.",
       "properties": {
         "detail": {
@@ -245,7 +32,7 @@
       ],
       "type": "object"
     },
-    "sdk_7_1": {
+    "sdk_10_1": {
       "description": "Coverage of one test run.",
       "properties": {
         "branches_covered": {
@@ -268,7 +55,7 @@
         "files": {
           "description": "Measured files, least covered first.",
           "items": {
-            "$ref": "#/$defs/sdk_7_2"
+            "$ref": "#/$defs/sdk_10_2"
           },
           "type": "array"
         },
@@ -302,7 +89,7 @@
       ],
       "type": "object"
     },
-    "sdk_7_2": {
+    "sdk_10_2": {
       "description": "How much of one source file the tests ran, and where they did not.",
       "properties": {
         "branches_covered": {
@@ -327,7 +114,7 @@
           "default": [],
           "description": "Places that never ran, in line order.",
           "items": {
-            "$ref": "#/$defs/sdk_7_0"
+            "$ref": "#/$defs/sdk_10_0"
           },
           "type": "array"
         },
@@ -351,12 +138,12 @@
       ],
       "type": "object"
     },
-    "sdk_7_3": {
+    "sdk_10_3": {
       "description": "One failing test.",
       "properties": {
         "also": {
           "items": {
-            "$ref": "#/$defs/sdk_7_4"
+            "$ref": "#/$defs/sdk_10_4"
           },
           "type": "array"
         },
@@ -395,7 +182,7 @@
       ],
       "type": "object"
     },
-    "sdk_7_4": {
+    "sdk_10_4": {
       "properties": {
         "line": {
           "format": "uint32",
@@ -422,7 +209,7 @@
       ],
       "type": "object"
     },
-    "sdk_8_0": {
+    "sdk_11_0": {
       "properties": {
         "dependencies": {
           "items": {
@@ -461,6 +248,264 @@
         "dependencies"
       ],
       "type": "object"
+    },
+    "sdk_1_0": {
+      "description": "One file a build wrote.",
+      "properties": {
+        "kind": {
+          "description": "What it is: wheel, sdist, jar, uberjar, binary or archive.",
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "default": 0,
+          "description": "Size of the file in bytes, or 0 when unknown.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "size_bytes"
+      ],
+      "type": "object"
+    },
+    "sdk_1_1": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_1_2": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_1_1"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_1_3"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_1_3": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "sdk_3_0": {
+      "properties": {
+        "column": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "position": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position",
+        "path",
+        "line",
+        "column"
+      ],
+      "type": "object"
+    },
+    "sdk_3_1": {
+      "description": "One located finding from a linter, compiler or formatter.",
+      "properties": {
+        "also": {
+          "items": {
+            "$ref": "#/$defs/sdk_3_0"
+          },
+          "type": "array"
+        },
+        "column": {
+          "description": "1-based column, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "$ref": "#/$defs/sdk_3_2"
+        },
+        "line": {
+          "description": "1-based line, or 0 when the tool located nothing.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "message": {
+          "description": "What the tool reported.",
+          "type": "string"
+        },
+        "path": {
+          "description": "File the finding is about; empty for a source string.",
+          "type": "string"
+        },
+        "rule": {
+          "default": "",
+          "description": "Rule that fired; empty when the tool names none.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "column",
+        "level",
+        "message",
+        "rule"
+      ],
+      "type": "object"
+    },
+    "sdk_3_2": {
+      "description": "How bad a finding is.",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ],
+      "type": "string"
+    },
+    "sdk_6_0": {
+      "description": "A kept REPL process.",
+      "properties": {
+        "command": {
+          "description": "Command that launched it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detail": {
+          "default": "",
+          "description": "What happened, for the transcript.",
+          "type": "string"
+        },
+        "directory": {
+          "description": "Directory the REPL runs in.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_running": {
+          "description": "Whether the process is alive now.",
+          "type": "boolean"
+        },
+        "language": {
+          "type": "string"
+        },
+        "state": {
+          "description": "One of warming, ready, busy or stopped.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "id",
+        "directory",
+        "command",
+        "state",
+        "is_running",
+        "detail"
+      ],
+      "type": "object"
     }
   },
   "alias": "rs",
@@ -470,6 +515,64 @@
   "groups": [
     {
       "methods": [
+        {
+          "activity": {
+            "label": "Find affected Rust packages",
+            "presenter": "generic"
+          },
+          "doc": "List changed paths, their revision and the affected Cargo packages. When the scope is uncertain, select the whole workspace.",
+          "id": "affected",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Crate or workspace directory, relative to the session root.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            }
+          ],
+          "result": {
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "packages": {
+                "description": "Workspace members to test, including dependents.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "reason": {
+                "description": "Why the selection widened, or why there are no packages to run.",
+                "type": "string"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "workspace": {
+                "description": "Run all workspace members rather than a subset.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "revision",
+              "paths",
+              "complete",
+              "workspace",
+              "packages",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        },
         {
           "activity": {
             "label": "Build Rust project",
@@ -547,13 +650,13 @@
             "properties": {
               "artifacts": {
                 "items": {
-                  "$ref": "#/$defs/sdk_0_0"
+                  "$ref": "#/$defs/sdk_1_0"
                 },
                 "type": "array"
               },
               "diagnostics": {
                 "items": {
-                  "$ref": "#/$defs/sdk_0_2"
+                  "$ref": "#/$defs/sdk_1_2"
                 },
                 "type": "array"
               },
@@ -604,6 +707,39 @@
             "type": "object"
           },
           "tag": "verification"
+        },
+        {
+          "activity": {
+            "label": "Inspect Rust build queue",
+            "presenter": "generic"
+          },
+          "doc": "Show aggregate build queue counts for this checkout.",
+          "id": "build_status",
+          "parameters": [],
+          "result": {
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "waiting": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "workers": {
+                "format": "uint",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "active",
+              "waiting",
+              "workers"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
         },
         {
           "activity": {
@@ -694,7 +830,7 @@
               "diagnostics": {
                 "description": "The findings, in file order.",
                 "items": {
-                  "$ref": "#/$defs/sdk_1_1"
+                  "$ref": "#/$defs/sdk_3_1"
                 },
                 "type": "array"
               },
@@ -960,6 +1096,54 @@
         },
         {
           "activity": {
+            "label": "Refresh Rust REPL",
+            "presenter": "generic"
+          },
+          "doc": "Check whether the live Rust REPL is current. Keep bindings unless a restart is needed and restart=True explicitly permits discarding them.",
+          "id": "repl_refresh",
+          "parameters": [
+            {
+              "default": "",
+              "doc": "Project directory the REPL runs in.",
+              "name": "cwd",
+              "required": false,
+              "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Allow a stale REPL to restart and lose its bindings.",
+              "name": "restart",
+              "required": false,
+              "type": "boolean"
+            }
+          ],
+          "result": {
+            "properties": {
+              "restart_required": {
+                "type": "boolean"
+              },
+              "restarted": {
+                "type": "boolean"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "session": {
+                "$ref": "#/$defs/sdk_6_0"
+              }
+            },
+            "required": [
+              "session",
+              "revision",
+              "restart_required",
+              "restarted"
+            ],
+            "type": "object"
+          },
+          "tag": "mutation"
+        },
+        {
+          "activity": {
             "label": "Start Rust REPL",
             "presenter": "generic"
           },
@@ -1160,9 +1344,16 @@
             "label": "Test Rust project",
             "presenter": "tests"
           },
-          "doc": "Run Rust tests with Cargo. Pass keyword to select test names.",
+          "doc": "Run Rust tests with Cargo. Pass keyword to select test names, or affected to test changed packages and their dependents.",
           "id": "run_tests",
           "parameters": [
+            {
+              "default": false,
+              "doc": "Test the changed packages and their dependents, or the workspace if uncertain.",
+              "name": "affected",
+              "required": false,
+              "type": "boolean"
+            },
             {
               "default": false,
               "doc": "Enable all available features.",
@@ -1254,7 +1445,7 @@
               "coverage": {
                 "anyOf": [
                   {
-                    "$ref": "#/$defs/sdk_7_1"
+                    "$ref": "#/$defs/sdk_10_1"
                   },
                   {
                     "type": "null"
@@ -1277,7 +1468,7 @@
               },
               "failures": {
                 "items": {
-                  "$ref": "#/$defs/sdk_7_3"
+                  "$ref": "#/$defs/sdk_10_3"
                 },
                 "type": "array"
               },
@@ -1350,7 +1541,7 @@
               },
               "packages": {
                 "items": {
-                  "$ref": "#/$defs/sdk_8_0"
+                  "$ref": "#/$defs/sdk_11_0"
                 },
                 "type": "array"
               },
@@ -1406,5 +1597,5 @@
   },
   "skills": [],
   "tools": [],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

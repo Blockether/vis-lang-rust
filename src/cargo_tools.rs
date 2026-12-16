@@ -46,8 +46,6 @@ impl CargoArgs {
         let mut argv = [
             "cargo",
             subcommand,
-            "--locked",
-            "-j2",
             "--color=never",
             "--message-format=json",
         ]
@@ -76,7 +74,9 @@ impl CargoArgs {
     }
 
     async fn run(&self, cx: &CallContext, argv: Vec<String>) -> Result<ToolRun, Error> {
-        Ok(run(cx, argv).cwd(directory(cx, &self.cwd).await?).await?)
+        let cwd = directory(cx, &self.cwd).await?;
+        vis_lang::acquire_build(cx, false).await?;
+        Ok(run(cx, argv).cwd(cwd).await?)
     }
 }
 
@@ -93,6 +93,9 @@ struct TestArgs {
     /// Continue with the remaining test binaries after a failure.
     #[serde(default)]
     no_fail_fast: bool,
+    /// Test the changed packages and their dependents, or the workspace if uncertain.
+    #[serde(default)]
+    affected: bool,
 }
 
 impl TestArgs {
@@ -100,6 +103,13 @@ impl TestArgs {
         if self.keyword.starts_with('-') || (self.exact && self.keyword.is_empty()) {
             return Err(failed(
                 "Pass a test name as keyword; exact requires a keyword",
+            ));
+        }
+        if self.affected
+            && (self.cargo.workspace || !self.cargo.package.is_empty() || !self.keyword.is_empty())
+        {
+            return Err(failed(
+                "affected cannot be combined with workspace, package or keyword",
             ));
         }
         let mut argv = self.cargo.argv("test");
@@ -164,7 +174,7 @@ impl Tool for TestTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<TestArgs, TestResult>(
             self.id(),
-            "Run Rust tests with Cargo. Pass keyword to select test names.",
+            "Run Rust tests with Cargo. Pass keyword to select test names, or affected to test changed packages and their dependents.",
             json!({"label":"Test Rust project","presenter":"tests"}),
             "verification",
         )
@@ -172,8 +182,38 @@ impl Tool for TestTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
-            let done = args.cargo.run(cx, args.argv()?).await?;
-            crate::encoded(test_result(&done))
+            let mut argv = args.argv()?;
+            if !args.affected {
+                let done = args.cargo.run(cx, argv).await?;
+                return crate::encoded(test_result(&done));
+            }
+            let cwd = directory(cx, &args.cargo.cwd).await?;
+            vis_lang::acquire_build(cx, false).await?;
+            let plan = crate::affected::plan(cx, &cwd).await?;
+            if !plan.workspace && plan.packages.is_empty() {
+                return crate::encoded(TestResult {
+                    language: "rust".into(),
+                    output: format!("{} Revision: {}", plan.reason, plan.revision),
+                    ..Default::default()
+                });
+            }
+            if plan.workspace {
+                argv.push("--workspace".into());
+            } else {
+                argv.extend(plan.packages.iter().map(|name| format!("--package={name}")));
+            }
+            let done = run(cx, argv).cwd(cwd).await?;
+            vis_lang::release_build(cx).await?;
+            let current = vis_lang::affected(cx).await?;
+            let mut result = test_result(&done);
+            let note = if current.revision != plan.revision || current.complete != plan.complete {
+                result.is_passed = false;
+                "Checkout changed during the test run; rerun affected tests."
+            } else {
+                plan.reason
+            };
+            result.output = format!("Revision: {}. {note}\n{}", plan.revision, result.output);
+            crate::encoded(result)
         })
     }
 }
@@ -396,8 +436,6 @@ mod tests {
             [
                 "cargo",
                 "test",
-                "--locked",
-                "-j2",
                 "--color=never",
                 "--message-format=json",
                 "--package=member",
@@ -412,7 +450,14 @@ mod tests {
         );
         let declaration = TestTool.declaration().unwrap();
         let parameters = declaration["parameters"].as_array().unwrap();
-        for name in ["cwd", "package", "workspace", "features", "keyword"] {
+        for name in [
+            "cwd",
+            "package",
+            "workspace",
+            "features",
+            "keyword",
+            "affected",
+        ] {
             assert!(
                 parameters.iter().any(|param| param["name"] == name),
                 "missing {name}"
@@ -426,6 +471,22 @@ mod tests {
             .argv()
             .is_err()
         );
+    }
+
+    #[test]
+    fn affected_test_scope_cannot_be_overridden() {
+        for extra in [
+            json!({"package":"a"}),
+            json!({"workspace":true}),
+            json!({"keyword":"test"}),
+        ] {
+            let mut args = json!({"affected": true});
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let args: TestArgs = vis_extension::decode_args(args).unwrap();
+            assert!(args.argv().is_err());
+        }
     }
 
     #[test]
