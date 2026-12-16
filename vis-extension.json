@@ -209,7 +209,7 @@
       ],
       "type": "object"
     },
-    "sdk_11_0": {
+    "sdk_12_0": {
       "properties": {
         "dependencies": {
           "items": {
@@ -463,6 +463,14 @@
       "type": "string"
     },
     "sdk_6_0": {
+      "enum": [
+        "current",
+        "changed",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "sdk_6_1": {
       "description": "A kept REPL process.",
       "properties": {
         "command": {
@@ -556,6 +564,11 @@
               "revision": {
                 "type": "string"
               },
+              "sequence": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
               "workspace": {
                 "description": "Run all workspace members rather than a subset.",
                 "type": "boolean"
@@ -563,6 +576,7 @@
             },
             "required": [
               "revision",
+              "sequence",
               "paths",
               "complete",
               "workspace",
@@ -1099,7 +1113,7 @@
             "label": "Refresh Rust REPL",
             "presenter": "generic"
           },
-          "doc": "Check whether the live Rust REPL is current. Keep bindings unless a restart is needed and restart=True explicitly permits discarding them.",
+          "doc": "Report checkout freshness and REPL state. Only restart=True replaces the live REPL and discards bindings.",
           "id": "repl_refresh",
           "parameters": [
             {
@@ -1111,7 +1125,7 @@
             },
             {
               "default": false,
-              "doc": "Allow a stale REPL to restart and lose its bindings.",
+              "doc": "Replace the live REPL and discard its bindings.",
               "name": "restart",
               "required": false,
               "type": "boolean"
@@ -1122,8 +1136,8 @@
               "complete": {
                 "type": "boolean"
               },
-              "restart_required": {
-                "type": "boolean"
+              "freshness": {
+                "$ref": "#/$defs/sdk_6_0"
               },
               "restarted": {
                 "type": "boolean"
@@ -1132,14 +1146,14 @@
                 "type": "string"
               },
               "session": {
-                "$ref": "#/$defs/sdk_6_0"
+                "$ref": "#/$defs/sdk_6_1"
               }
             },
             "required": [
               "session",
               "revision",
               "complete",
-              "restart_required",
+              "freshness",
               "restarted"
             ],
             "type": "object"
@@ -1151,12 +1165,12 @@
             "label": "Start Rust REPL",
             "presenter": "generic"
           },
-          "doc": "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Both modes wait for readiness.",
+          "doc": "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Background returns while warming, or stopped if the build slot is busy. Eval waits for readiness.",
           "id": "repl_start",
           "parameters": [
             {
               "default": false,
-              "doc": "Request a low-priority compiler preheat and wait until ready.",
+              "doc": "Try a low-priority compiler preheat without waiting for readiness.",
               "name": "background",
               "required": false,
               "type": "boolean"
@@ -1524,6 +1538,58 @@
         },
         {
           "activity": {
+            "label": "Watch Rust checkout",
+            "presenter": "generic"
+          },
+          "doc": "Wait for checkout changes since a revision. Returns paths, revision, sequence and completeness.",
+          "id": "watch_changes",
+          "parameters": [
+            {
+              "doc": "Opaque revision returned by affected or watch_changes.",
+              "name": "since",
+              "required": true,
+              "type": "string"
+            },
+            {
+              "default": 0,
+              "doc": "Wait up to 30000 ms. Zero polls once.",
+              "name": "wait_ms",
+              "required": false,
+              "type": "integer"
+            }
+          ],
+          "result": {
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "paths": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "sequence": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "sequence",
+              "paths",
+              "complete"
+            ],
+            "type": "object"
+          },
+          "tag": "observation"
+        },
+        {
+          "activity": {
             "label": "Inspect Rust workspace",
             "presenter": "generic"
           },
@@ -1545,7 +1611,7 @@
               },
               "packages": {
                 "items": {
-                  "$ref": "#/$defs/sdk_11_0"
+                  "$ref": "#/$defs/sdk_12_0"
                 },
                 "type": "array"
               },

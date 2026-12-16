@@ -60,7 +60,9 @@ def probe(lang, a, b):
         start = time.perf_counter()
         if lang == 'rs' and run is a:
             run("""warm = await rs.repl_start(background=True)
-assert warm['state'] == 'ready', warm
+assert warm['state'] == 'warming', warm
+assert (await rs.build_status())['active']
+assert (await rs.repl_start(background=True))['id'] == warm['id']
 assert (await rs.repl_status())['id'] == warm['id']
 print('PASS')""")
         elif lang != 'rs':
@@ -85,7 +87,7 @@ print('PASS')""")
             run("""live = await rs.repl_start()
 assert live['id'] == r['id'] and live['detail'] == 'running', live
 r = await rs.repl_eval(code='println!("hello");')
-assert r['output'].strip() == 'hello', r
+assert r['output'].splitlines()[-1] == 'hello', r
 print('PASS')""")
     for run, n in [(a, 41), (b, 7)]:
         start = time.perf_counter()
@@ -94,6 +96,12 @@ assert r['value'] == '{n}', r
 print('PASS')""")
         print(label, 'warm ms', round(1000 * (time.perf_counter() - start)), flush=True)
         run(f"assert not (await {lang}.repl_stop())['is_running']\nprint('PASS')")
+    if lang == 'rs':
+        a("""warm = await rs.repl_start(background=True)
+assert warm['state'] == 'warming', warm
+assert (await rs.repl_stop())['state'] == 'stopped'
+assert not (await rs.build_status())['active']
+print('PASS')""")
     print(label, 'isolated', flush=True)
 
 
@@ -125,6 +133,15 @@ print('PASS')""")
     assert path.read_text() != source
     print('rustfmt and clippy passed', flush=True)
     path.write_text('pub fn answer() -> i32 { 42 }\n#[test] fn works() { assert_eq!(answer(), 42); }')
+    run("""unknown = await rs.run_tests(package='sample')
+assert unknown['passed'] == 1 and not unknown['is_passed'], unknown
+assert 'Cannot verify checkout stability' in unknown['output'], unknown
+print('PASS')""")
+    subprocess.run(['git', 'init', '-q'], cwd=project, check=True)
+    (project / '.gitignore').write_text('/target/\n')
+    subprocess.run(['git', 'add', '.'], cwd=project, check=True)
+    subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                    'commit', '-qm', 'sample'], cwd=project, check=True)
     run("""w = await rs.workspace()
 assert w['packages'][0]['libraries'] == ['sample'], w
 c = await rs.check(workspace=True)
@@ -194,12 +211,39 @@ def coordination(project, a, b):
     git('init')
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'fixture')
+    # A passing test that edits its own input cannot certify any scope.
+    (project / 'other/src/lib.rs').write_text('#[test] fn works() {}')
+    (project / 'base/src/lib.rs').write_text(
+        '#[test] fn mutate() { let path = "src/lib.rs"; '
+        'std::fs::write(path, std::fs::read_to_string(path).unwrap() + " ").unwrap(); }')
+    b("""for selection in [{'workspace': True}, {'package': 'base'}, {'affected': True}]:
+    tests = await rs.run_tests(**selection)
+    assert tests['passed'] and not tests['is_passed'], tests
+    assert 'Checkout changed' in tests['output'], tests
+print('PASS')""")
+    # The final file hash matches, but the test observed different inputs.
+    (project / 'base/src/lib.rs').write_text(
+        '#[test] fn transient() { let path = "src/lib.rs"; '
+        'let original = std::fs::read(path).unwrap(); '
+        'std::fs::write(path, "// transient").unwrap(); '
+        'std::thread::sleep(std::time::Duration::from_secs(2)); '
+        'assert_eq!(std::fs::read_to_string(path).unwrap(), "// transient"); '
+        'std::fs::write(path, original).unwrap(); }')
+    b("""tests = await rs.run_tests(package='base')
+assert tests['passed'] == 1 and not tests['is_passed'], tests
+assert 'Checkout changed' in tests['output'], tests
+print('PASS')""")
+    git('restore', '.')
+    b("""for selection in [{'package': 'base'}, {'package': 'client'}]:
+    tests = await rs.run_tests(**selection)
+    assert tests['passed'] == 1 and tests['is_passed'], tests
+print('PASS')""")
     a("""clean = await rs.affected()
 assert clean['complete'] and clean['paths'] == [], clean
 r = await rs.repl_eval(code='let marker = 41;')
 assert not r['error'], r
 keep = await rs.repl_refresh()
-assert not keep['restart_required'] and not keep['restarted'], keep
+assert keep['freshness'] == 'current' and not keep['restarted'], keep
 print('PASS')""")
     b("""r = await rs.repl_eval(code='let marker = 7;')
 assert not r['error'], r
@@ -214,11 +258,11 @@ queue = await rs.build_status()
 assert not queue['active'] and not queue['waiting'], queue
 print('PASS')""")
     a("""stale = await rs.repl_refresh()
-assert stale['restart_required'] and not stale['restarted'], stale
+assert stale['freshness'] == 'changed' and not stale['restarted'], stale
 r = await rs.repl_eval(code='marker')
-assert r['value'] == '41', r
+assert r['value'] == '41' and 'Checkout changed' in r['output'], r
 fresh = await rs.repl_refresh(restart=True)
-assert fresh['restarted'] and not fresh['restart_required'], fresh
+assert fresh['restarted'] and fresh['freshness'] == 'current', fresh
 r = await rs.repl_eval(code='marker')
 assert r['error'], r
 print('PASS')""")
@@ -230,8 +274,11 @@ print('PASS')""")
     (project / 'base/src/lib.rs').write_text('pub fn value() -> bool { true }')
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'hidden dependency')
+    b("""changes = await rs.watch_changes(since=scope['revision'], wait_ms=0)
+assert changes['sequence'] > scope['sequence'], changes
+print('PASS')""")
     a("""stale = await rs.repl_refresh()
-assert stale['restart_required'], stale
+assert stale['freshness'] == 'changed', stale
 print('PASS')""")
     (project / 'base/src/lib.rs').write_text('pub fn value() -> bool { false }')
     b("""scope = await rs.affected()

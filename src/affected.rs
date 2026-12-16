@@ -28,6 +28,7 @@ struct Args {
 #[derive(Serialize, schemars::JsonSchema)]
 pub(crate) struct Plan {
     pub revision: String,
+    pub sequence: u64,
     pub paths: Vec<String>,
     pub complete: bool,
     /// Run all workspace members rather than a subset.
@@ -41,11 +42,13 @@ pub(crate) struct Plan {
 pub(crate) async fn plan(cx: &CallContext, cwd: &Path) -> Result<Plan, Error> {
     let Affected {
         revision,
+        sequence,
         paths,
         complete,
     } = vis_lang::affected(cx).await?;
     let mut plan = Plan {
         revision,
+        sequence,
         paths,
         complete,
         workspace: false,
@@ -235,6 +238,58 @@ fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> 
             .into_iter()
             .collect(),
     )
+}
+
+#[derive(Debug, Deserialize, ExtensionArgs)]
+struct WatchArgs {
+    /// Opaque revision returned by affected or watch_changes.
+    since: String,
+    /// Wait up to 30000 ms. Zero polls once.
+    #[serde(default)]
+    wait_ms: u32,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct Changes {
+    revision: String,
+    sequence: u64,
+    paths: Vec<String>,
+    complete: bool,
+}
+
+pub struct WatchTool;
+impl Tool for WatchTool {
+    fn id(&self) -> &'static str {
+        "watch_changes"
+    }
+    fn namespace(&self) -> Option<&'static str> {
+        Some("rs")
+    }
+    fn declaration(&self) -> vis_extension::Result<Value> {
+        row::<WatchArgs, Changes>(
+            self.id(),
+            "Wait for checkout changes since a revision. Returns paths, revision, sequence and completeness.",
+            json!({"label":"Watch Rust checkout","presenter":"generic"}),
+            "observation",
+        )
+    }
+    fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
+        Box::pin(async move {
+            let args: WatchArgs = vis_extension::decode_args(given)?;
+            let Affected {
+                revision,
+                sequence,
+                paths,
+                complete,
+            } = vis_lang::wait_for_changes(cx, &args.since, args.wait_ms).await?;
+            crate::encoded(Changes {
+                revision,
+                sequence,
+                paths,
+                complete,
+            })
+        })
+    }
 }
 
 pub struct ToolImpl;

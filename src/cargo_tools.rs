@@ -182,46 +182,57 @@ impl Tool for TestTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: TestArgs = vis_extension::decode_args(given)?;
-            let mut argv = args.argv()?;
-            if !args.affected {
-                let done = args.cargo.run(cx, argv).await?;
-                return crate::encoded(test_result(&done));
-            }
-            let cwd = directory(cx, &args.cargo.cwd).await?;
-            vis_lang::acquire_build(cx, false).await?;
-            let plan = crate::affected::plan(cx, &cwd).await?;
-            if !plan.workspace && plan.packages.is_empty() {
-                return crate::encoded(TestResult {
-                    language: "rust".into(),
-                    output: format!("{} Revision: {}", plan.reason, plan.revision),
-                    ..Default::default()
-                });
-            }
-            if plan.workspace {
-                argv.push("--workspace".into());
-            } else {
-                argv.extend(plan.packages.iter().map(|name| format!("--package={name}")));
-            }
-            let done = run(cx, argv).cwd(cwd).await?;
-            vis_lang::release_build(cx).await?;
-            let current = vis_lang::affected_since(cx, &plan.revision).await?;
-            let mut result = test_result(&done);
-            let note = if !plan.complete || !current.complete {
-                result.is_passed = false;
-                "Cannot verify checkout stability. Run workspace tests explicitly."
-            } else if current.revision != plan.revision || !current.paths.is_empty() {
-                result.is_passed = false;
-                "Checkout changed during the test run; rerun affected tests."
-            } else if result.total == 0 {
-                result.is_passed = false;
-                "No tests ran."
-            } else {
-                plan.reason
-            };
-            result.output = format!("Revision: {}. {note}\n{}", plan.revision, result.output);
-            crate::encoded(result)
+            crate::encoded(run_tests(cx, args).await?)
         })
     }
+}
+
+async fn run_tests(cx: &CallContext, args: TestArgs) -> Result<TestResult, Error> {
+    let mut argv = args.argv()?;
+    let cwd = directory(cx, &args.cargo.cwd).await?;
+    vis_lang::acquire_build(cx, false).await?;
+    let (revision, complete, reason) = if args.affected {
+        let plan = crate::affected::plan(cx, &cwd).await?;
+        if !plan.workspace && plan.packages.is_empty() {
+            return Ok(TestResult {
+                language: "rust".into(),
+                output: format!("{} Revision: {}", plan.reason, plan.revision),
+                ..Default::default()
+            });
+        }
+        if plan.workspace {
+            argv.push("--workspace".into());
+        } else {
+            argv.extend(plan.packages.iter().map(|name| format!("--package={name}")));
+        }
+        (plan.revision, plan.complete, plan.reason)
+    } else {
+        let snapshot = vis_lang::affected(cx).await?;
+        let complete = snapshot.complete && crate::affected::covers_project(cx, &cwd).await?;
+        (snapshot.revision, complete, "")
+    };
+    let done = run(cx, argv).cwd(cwd).await?;
+    vis_lang::release_build(cx).await?;
+    let current = vis_lang::affected_since(cx, &revision).await?;
+    let mut result = test_result(&done);
+    let note = if !complete || !current.complete {
+        result.is_passed = false;
+        "Cannot verify checkout stability."
+    } else if current.revision != revision || !current.paths.is_empty() {
+        result.is_passed = false;
+        "Checkout changed during the test run."
+    } else if result.total == 0 {
+        result.is_passed = false;
+        "No tests ran."
+    } else {
+        reason
+    };
+    result.output = if revision.is_empty() {
+        format!("{note}\n{}", result.output)
+    } else {
+        format!("Revision: {revision}. {note}\n{}", result.output)
+    };
+    Ok(result)
 }
 
 pub struct BuildTool;

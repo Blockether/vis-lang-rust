@@ -6,7 +6,7 @@ use vis_extension::{
     manifest::ExtensionArgs as ArgsSchema, schemars,
 };
 use vis_lang::{ReplResult, ReplSession};
-const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Both modes wait for readiness.";
+const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Background returns while warming, or stopped if the build slot is busy. Eval waits for readiness.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
 const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.";
@@ -35,7 +35,7 @@ struct DirectoryArgs {
 struct StartArgs {
     #[serde(default)]
     cwd: String,
-    /// Request a low-priority compiler preheat and wait until ready.
+    /// Try a low-priority compiler preheat without waiting for readiness.
     #[serde(default)]
     background: bool,
 }
@@ -105,7 +105,7 @@ struct RefreshArgs {
     /// Project directory the REPL runs in.
     #[serde(default)]
     cwd: String,
-    /// Allow a stale REPL to restart and lose its bindings.
+    /// Replace the live REPL and discard its bindings.
     #[serde(default)]
     restart: bool,
 }
@@ -121,7 +121,7 @@ impl Tool for ReplRefreshTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<RefreshArgs, repl::RefreshResult>(
             self.id(),
-            "Check whether the live Rust REPL is current. Keep bindings unless a restart is needed and restart=True explicitly permits discarding them.",
+            "Report checkout freshness and REPL state. Only restart=True replaces the live REPL and discards bindings.",
             json!({"label":"Refresh Rust REPL","presenter":"generic"}),
             "mutation",
         )

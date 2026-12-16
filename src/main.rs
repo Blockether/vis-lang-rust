@@ -19,9 +19,10 @@ fn encoded<T: serde::Serialize>(result: T) -> vis_extension::Result<serde_json::
 
 fn serve() -> vis_extension::Result<()> {
     let extension = Extension::new()
-        .prompt("Use rs.repl_eval directly. For a low-priority preheat use rs.repl_start(background=True); it waits for readiness. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. Use rs.repl_refresh to check for stale code; never permit a restart without the user's consent to losing bindings. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Rust projects warm automatically. Stop with rs.repl_stop.")
+        .prompt("Use rs.repl_eval directly. For a low-priority preheat use rs.repl_start(background=True); it returns while the compiler warms. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. rs.repl_refresh reports checkout freshness and preserves bindings by default. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Rust projects warm automatically. Stop with rs.repl_stop.")
         .tool(workspace::WorkspaceTool)
         .tool(affected::ToolImpl)
+        .tool(affected::WatchTool)
         .tool(tools::BuildStatusTool)
         .tool(cargo_tools::CheckTool)
         .tool(cargo_tools::TestTool)

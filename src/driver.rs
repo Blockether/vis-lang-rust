@@ -49,7 +49,30 @@ pub fn run() -> anyhow::Result<()> {
             move || watch_idle(&shared, limit)
         });
     }
-    let mut repl = Repl::new(&shared)?;
+    let marker = std::env::var("VIS_RS_WARMED").unwrap_or_default();
+    let mut repl = if marker.is_empty() {
+        Repl::new(&shared, false)?
+    } else {
+        // Stop a stalled background compiler before the gateway's 90s lease expires.
+        let deadline =
+            std::time::UNIX_EPOCH + Duration::from_secs(std::env::var("VIS_RS_DEADLINE")?.parse()?);
+        let (done, wait) = mpsc::channel();
+        thread::spawn(move || {
+            let remaining = deadline
+                .duration_since(std::time::SystemTime::now())
+                .unwrap_or_default();
+            if matches!(
+                wait.recv_timeout(remaining),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ) {
+                std::process::exit(1);
+            }
+        });
+        let started = Repl::new(&shared, true);
+        let _ = done.send(());
+        std::fs::File::create_new(marker)?;
+        started?
+    };
     while let Ok((id, request)) = requests.recv() {
         let reply = match request {
             Request::Ping => Reply::default(),
@@ -116,7 +139,7 @@ struct Repl {
 
 impl Repl {
     /// An evaluator with its own build directory, kept alive by the driver.
-    fn new(shared: &Shared) -> anyhow::Result<Self> {
+    fn new(shared: &Shared, preheat: bool) -> anyhow::Result<Self> {
         let (mut evaluator, outputs) = EvalContext::new().map_err(|error| anyhow!("{error}"))?;
         // A panic costs the expression that raised it, not the bindings before it.
         evaluator.set_preserve_vars_on_panic(true);
@@ -128,7 +151,7 @@ impl Repl {
         evaluator
             .eval_with_state("", state)
             .map_err(|e| anyhow!("{e}"))?;
-        if std::env::var("VIS_RS_PREHEAT").as_deref() == Ok("1") {
+        if preheat {
             // Pay rust-analyzer's first binding cost before the first user request.
             evaluator
                 .eval("let __vis_warmup = 0i32;")
