@@ -230,20 +230,16 @@ print('PASS')""")
 
 if __name__ == '__main__':
     home = Path(os.environ['VIS_HOME']).resolve()
-    with tempfile.TemporaryDirectory() as project, ExitStack() as stack:
-        agents = [stack.enter_context(agent(project, home / 'probe.db')) for _ in range(2)]
-        for run in agents:
-            run("print('PASS')")  # Boot the Vis session outside the timed section.
-        for lang in sys.argv[1:] or ['rs']:
+    for lang in sys.argv[1:] or ['rs']:
+        with tempfile.TemporaryDirectory() as project, ExitStack() as stack:
+            agents = [stack.enter_context(agent(project, home / 'probe.db')) for _ in range(2)]
+            for run in agents:
+                run("print('PASS')")  # Boot the Vis session outside the timed section.
             if lang == 'coordination':
                 coordination(Path(project), *agents)
-                continue
-            if lang == 'checks':
+            elif lang == 'checks':
                 check_tools(Path(project), agents[0])
-                continue
-            lock = Path(project) / 'bun.lock'
-            if lang == 'bun':
-                lock.write_text('{}')
-            probe(lang, *agents)
-            if lang == 'bun':
-                lock.unlink()
+            else:
+                if lang == 'bun':
+                    (Path(project) / 'bun.lock').write_text('{}')
+                probe(lang, *agents)
