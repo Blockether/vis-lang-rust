@@ -104,14 +104,18 @@ def check_tools(project, run):
     path = project / 'src/lib.rs'
     source = 'pub fn f()->bool{true==true}'
     path.write_text(source)
-    run("""r = await rs.format_code(source='fn main(){}')
-assert r['source'].strip() == 'fn main() {}', r
-r = await rs.format_code(path='src/lib.rs')
-assert r['changed'] and not r['is_written'], r
+    run("""r = await rs.format(source='fn main(){}')
+assert r['source'].strip() == 'fn main() {}' and not r['is_written'], r
+r = await rs.format(source='', dry=True)
+assert not r['source'].strip() and not r['is_written'], r
+r = await rs.format(paths=['src/lib.rs'], dry=True)
+assert r['changed'] == ['src/lib.rs'] and not r['is_written'], r
 print('PASS')""")
     assert path.read_text() == source
-    run("""r = await rs.format_code(path='src/lib.rs', is_written=True)
-assert r['is_written'], r
+    run("""r = await rs.format(paths='src/lib.rs')
+assert r['changed'] == ['src/lib.rs'] and r['is_written'], r
+r = await rs.format(paths=['src/lib.rs'])
+assert r['unchanged'] == ['src/lib.rs'] and not r['is_written'], r
 r = await rs.check(package='sample')
 assert not r['is_clean'] and any(d['rule'].startswith('clippy::') for d in r['diagnostics']), r
 status=await rs.repl_status()

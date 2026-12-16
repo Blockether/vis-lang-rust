@@ -743,14 +743,22 @@
             "label": "Format Rust code",
             "presenter": "format"
           },
-          "doc": "Format Rust source or one path with rustfmt. Preview by default; set is_written only for a path.",
-          "id": "format_code",
+          "doc": "Format explicit .rs files with rustfmt. Files are written unless dry is true. Source text is always formatted in memory.",
+          "id": "format",
           "parameters": [
             {
               "default": "",
+              "doc": "Base directory for paths and for formatting source text.",
               "name": "cwd",
               "required": false,
               "type": "string"
+            },
+            {
+              "default": false,
+              "doc": "Preview changes without writing files.",
+              "name": "dry",
+              "required": false,
+              "type": "boolean"
             },
             {
               "default": "",
@@ -760,18 +768,15 @@
               "type": "string"
             },
             {
-              "default": false,
-              "doc": "Rewrite the named file only if it differs.",
-              "name": "is_written",
+              "default": null,
+              "doc": "One .rs file or a list of .rs files relative to cwd, instead of source.",
+              "name": "paths",
               "required": false,
-              "type": "boolean"
-            },
-            {
-              "default": "",
-              "doc": "One Rust file relative to cwd, instead of source.",
-              "name": "path",
-              "required": false,
-              "type": "string"
+              "type": [
+                "array",
+                "null",
+                "string"
+              ]
             },
             {
               "default": null,

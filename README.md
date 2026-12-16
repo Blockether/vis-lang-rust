@@ -33,7 +33,13 @@ print(await rs.build(package="my-crate", features=["extra"]))
 ```
 
 `rs.check` runs Clippy once for both compiler and lint diagnostics.
-`rs.format_code` uses rustfmt. Check, tests and build use `--locked -j2`.
+`rs.format(paths="src/lib.rs")` writes the changed file with rustfmt. Pass
+`dry=True` to preview without writing, or `source="fn main(){}"` to format text
+in memory. Pass either `paths` or `source`, not both. `paths` takes a file or a list of
+files relative to `cwd`. Only `.rs` files are accepted. The result
+reports whether files were written in `is_written`.
+
+Check, tests and build use `--locked -j2`.
 Pass `cwd` to work in a member directory. The REPL loads workspace libraries
 and ordinary path or crates.io dependencies on first use, e.g. `my_crate::answer()`.
 It resolves dependencies separately from the project's lockfile. Use `:dep`

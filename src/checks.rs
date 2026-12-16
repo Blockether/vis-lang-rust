@@ -2,9 +2,12 @@
 use crate::{errors::failed, tools::row};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Component, Path, PathBuf},
+};
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool};
-use vis_lang::{Diagnostic, FormatResult, Level, LintResult, line_changes, run};
+use vis_lang::{Diagnostic, FormatResult, Level, LintResult, OneOrMany, line_changes, run};
 
 pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Error> {
     Ok(cx
@@ -14,28 +17,116 @@ pub(crate) async fn directory(cx: &CallContext, cwd: &str) -> Result<PathBuf, Er
         .join(cwd))
 }
 
-#[derive(Debug, Default, Deserialize, ExtensionArgs)]
+#[derive(Debug, Deserialize, ExtensionArgs)]
+#[serde(deny_unknown_fields)]
 struct FormatArgs {
     /// A Rust source file as text. Never written to disk.
     #[serde(default)]
     source: Option<String>,
-    /// One Rust file relative to cwd, instead of source.
+    /// One .rs file or a list of .rs files relative to cwd, instead of source.
     #[serde(default)]
-    path: String,
+    paths: Option<OneOrMany>,
+    /// Base directory for paths and for formatting source text.
     #[serde(default)]
     cwd: String,
     /// Rust edition, defaults to 2024.
     #[serde(default)]
     edition: String,
-    /// Rewrite the named file only if it differs.
+    /// Preview changes without writing files.
     #[serde(default)]
-    is_written: bool,
+    dry: bool,
+}
+
+enum FormatTarget<'a> {
+    Source(&'a str),
+    Files(&'a [String]),
+}
+
+impl FormatArgs {
+    fn target(&self) -> Result<FormatTarget<'_>, Error> {
+        match (
+            self.source.as_deref(),
+            self.paths.as_ref().map(|paths| paths.0.as_slice()),
+        ) {
+            (Some(source), None) => Ok(FormatTarget::Source(source)),
+            (None, Some(paths)) if !paths.is_empty() => Ok(FormatTarget::Files(paths)),
+            _ => Err(failed(
+                "Pass source or a nonempty list of .rs files in paths",
+            )),
+        }
+    }
+}
+
+fn file_target(cwd: &Path, name: &str) -> Result<PathBuf, Error> {
+    let path = Path::new(name);
+    if path.extension().is_none_or(|ext| ext != "rs")
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        return Err(failed(format!("Expected a relative .rs file: {name}")));
+    }
+    let path = cwd.join(path);
+    let resolved = path.canonicalize()?;
+    if !resolved.starts_with(cwd) || !path.symlink_metadata()?.is_file() {
+        return Err(failed(format!(
+            "Expected a regular .rs file under cwd: {name}"
+        )));
+    }
+    Ok(resolved)
+}
+
+struct FileEdit {
+    path: PathBuf,
+    before: String,
+    after: String,
+}
+
+fn apply_edits(edits: Vec<FileEdit>, dry: bool) -> Result<bool, Error> {
+    if dry || edits.is_empty() {
+        return Ok(false);
+    }
+    for edit in &edits {
+        if !edit.path.symlink_metadata()?.is_file()
+            || std::fs::read_to_string(&edit.path)? != edit.before
+        {
+            return Err(failed(format!(
+                "File changed while rustfmt ran: {}",
+                edit.path.display()
+            )));
+        }
+    }
+    for edit in edits {
+        std::fs::write(edit.path, edit.after)?;
+    }
+    Ok(true)
+}
+
+async fn format_text(
+    cx: &CallContext,
+    cwd: &Path,
+    edition: &str,
+    text: &str,
+    result: &mut FormatResult,
+) -> Result<String, Error> {
+    let done = run(cx, ["rustfmt", "--edition", edition, "--emit", "stdout"])
+        .cwd(cwd)
+        .stdin(text)
+        .await?;
+    if !done.is_ok() || (done.out.is_empty() && !text.trim().is_empty()) {
+        return Err(failed(format!("rustfmt failed: {}", done.err.trim())));
+    }
+    let (added, removed) = line_changes(text, &done.out);
+    result.command = done.command;
+    result.lines_added += added as u64;
+    result.lines_removed += removed as u64;
+    Ok(done.out)
 }
 
 pub struct FormatTool;
 impl Tool for FormatTool {
     fn id(&self) -> &'static str {
-        "format_code"
+        "format"
     }
     fn namespace(&self) -> Option<&'static str> {
         Some("rs")
@@ -43,7 +134,7 @@ impl Tool for FormatTool {
     fn declaration(&self) -> vis_extension::Result<Value> {
         row::<FormatArgs, FormatResult>(
             self.id(),
-            "Format Rust source or one path with rustfmt. Preview by default; set is_written only for a path.",
+            "Format explicit .rs files with rustfmt. Files are written unless dry is true. Source text is always formatted in memory.",
             json!({"label":"Format Rust code","presenter":"format"}),
             "mutation",
         )
@@ -51,52 +142,46 @@ impl Tool for FormatTool {
     fn call<'a>(&'a self, cx: &'a CallContext, given: Value) -> HandlerFuture<'a> {
         Box::pin(async move {
             let args: FormatArgs = vis_extension::decode_args(given)?;
+            let target = args.target()?;
             let cwd = directory(cx, &args.cwd).await?;
-            let path = cwd.join(&args.path);
-            let source = match (args.source, args.path.is_empty()) {
-                (Some(text), true) if !args.is_written => text,
-                (None, false) if path.extension().is_some_and(|x| x == "rs") => {
-                    std::fs::read_to_string(&path)?
-                }
-                _ => {
-                    return Err(failed(
-                        "Pass source or one .rs path; only a path can be written",
-                    ));
-                }
-            };
             let edition = if args.edition.is_empty() {
                 "2024"
             } else {
                 &args.edition
             };
-            let done = run(cx, ["rustfmt", "--edition", edition, "--emit", "stdout"])
-                .cwd(cwd)
-                .stdin(&source)
-                .await?;
-            if !done.is_ok() || (done.out.is_empty() && !source.trim().is_empty()) {
-                return Err(failed(format!("rustfmt failed: {}", done.err.trim())));
-            }
-            let (added, removed) = line_changes(&source, &done.out);
             let mut result = FormatResult {
                 language: "rust".into(),
-                command: done.command,
-                lines_added: added as u64,
-                lines_removed: removed as u64,
                 ..Default::default()
             };
-            if args.path.is_empty() {
-                result.source = done.out;
-            } else if done.out == source {
-                result.unchanged.push(args.path);
-            } else {
-                if args.is_written {
-                    if std::fs::read_to_string(&path)? != source {
-                        return Err(failed("File changed while rustfmt ran"));
-                    }
-                    std::fs::write(path, done.out)?;
-                    result.is_written = true;
+            match target {
+                FormatTarget::Source(text) => {
+                    result.source = format_text(cx, &cwd, edition, text, &mut result).await?;
                 }
-                result.changed.push(args.path);
+                FormatTarget::Files(names) => {
+                    let cwd = cwd.canonicalize()?;
+                    let mut seen = BTreeSet::new();
+                    let mut edits = Vec::new();
+                    for name in names {
+                        let path = file_target(&cwd, name)?;
+                        if !seen.insert(path.clone()) {
+                            continue;
+                        }
+                        let before = std::fs::read_to_string(&path)?;
+                        let parent = path.parent().unwrap_or(&cwd);
+                        let after = format_text(cx, parent, edition, &before, &mut result).await?;
+                        if before == after {
+                            result.unchanged.push(name.clone());
+                        } else {
+                            result.changed.push(name.clone());
+                            edits.push(FileEdit {
+                                path,
+                                before,
+                                after,
+                            });
+                        }
+                    }
+                    result.is_written = apply_edits(edits, args.dry)?;
+                }
             }
             crate::encoded(result)
         })
@@ -142,6 +227,68 @@ pub(crate) fn diagnostics(output: &str) -> Result<LintResult, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn format_has_one_contract() {
+        assert_eq!(FormatTool.id(), "format");
+        for name in ["is_written", "write", "path"] {
+            let mut given = json!({"paths": ["src/lib.rs"]});
+            given[name] = json!(true);
+            assert!(vis_extension::decode_args::<FormatArgs>(given).is_err());
+        }
+        for dry in [json!("true"), json!("false"), json!(0), Value::Null] {
+            let given = json!({"paths": "src/lib.rs", "dry": dry});
+            assert!(vis_extension::decode_args::<FormatArgs>(given).is_err());
+        }
+        for given in [
+            json!({}),
+            json!({"paths": []}),
+            json!({"source": "", "paths": []}),
+            json!({"source": "", "paths": ["src/lib.rs"]}),
+        ] {
+            let args = vis_extension::decode_args::<FormatArgs>(given).unwrap();
+            assert!(args.target().is_err());
+        }
+        for given in [json!({"source": ""}), json!({"source": "", "dry": true})] {
+            let args = vis_extension::decode_args::<FormatArgs>(given).unwrap();
+            assert!(matches!(args.target().unwrap(), FormatTarget::Source("")));
+        }
+    }
+
+    #[test]
+    fn format_writes_only_explicit_files_unless_dry() {
+        let cwd = std::env::temp_dir().join(format!("vis-rs-format-{}", std::process::id()));
+        std::fs::create_dir(&cwd).unwrap();
+        let cwd = cwd.canonicalize().unwrap();
+        std::fs::create_dir(cwd.join("dir.rs")).unwrap();
+        for name in ["", ".", "dir.rs", "missing.rs", "../escape.rs"] {
+            assert!(file_target(&cwd, name).is_err(), "{name}");
+        }
+        let name = "lib.rs";
+        let before = "fn main(){}";
+        let after = "fn main() {}\n";
+        let path = cwd.join(name);
+        std::fs::write(&path, before).unwrap();
+        for (given, expected) in [
+            (json!({"paths": [name], "dry": true}), before),
+            (json!({"paths": name}), after),
+        ] {
+            let args = vis_extension::decode_args::<FormatArgs>(given).unwrap();
+            let FormatTarget::Files(names) = args.target().unwrap() else {
+                panic!("expected files")
+            };
+            let edit = FileEdit {
+                path: file_target(&cwd, &names[0]).unwrap(),
+                before: before.into(),
+                after: after.into(),
+            };
+            assert_eq!(apply_edits(vec![edit], args.dry).unwrap(), !args.dry);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(cwd.join("dir.rs")).unwrap();
+        std::fs::remove_dir(cwd).unwrap();
+    }
+
     #[test]
     fn clippy_uses_the_primary_span() {
         let event = json!({"reason":"compiler-message","message":{"level":"warning","message":"unused","code":{"code":"unused_variables"},"spans":[{}, {"is_primary":true,"line_start":4,"column_start":7,"file_name":"src/lib.rs"}]}});

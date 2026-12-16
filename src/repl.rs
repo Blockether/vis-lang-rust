@@ -267,7 +267,7 @@ pub fn relevant(code: &str) -> bool {
             && [
                 "workspace",
                 "check",
-                "format_code",
+                "format",
                 "run_tests",
                 "build",
                 "repl_eval",
