@@ -6,7 +6,7 @@ use vis_extension::{
     manifest::ExtensionArgs as ArgsSchema, schemars,
 };
 use vis_lang::{ReplResult, ReplSession};
-const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background to warm it while doing other work.";
+const START_DOC: &str = "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Both modes wait for readiness.";
 const STATUS_DOC: &str = "Check whether this session has a live Rust REPL in this directory.";
 const STOP_DOC: &str = "Stop this session's Rust REPL in this directory and discard its state.";
 const EVAL_DOC: &str = "Evaluate Rust in the live REPL. Keep bindings and return output and the trailing expression. Starts automatically on first use.";
@@ -35,7 +35,7 @@ struct DirectoryArgs {
 struct StartArgs {
     #[serde(default)]
     cwd: String,
-    /// Warm the compiler in parallel with other work. Eval waits for readiness.
+    /// Request a low-priority compiler preheat and wait until ready.
     #[serde(default)]
     background: bool,
 }

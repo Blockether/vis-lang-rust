@@ -47,7 +47,6 @@ struct Session {
     cmd: Vec<String>,
     /// True while code that ignored an interrupt can still hold the driver.
     stuck: bool,
-    warming: bool,
     revision: Option<String>,
 }
 
@@ -251,8 +250,6 @@ fn session_of(session: &Session, is_running: bool, happened: &str) -> ReplSessio
             "stopped"
         } else if session.stuck {
             "busy"
-        } else if session.warming {
-            "warming"
         } else {
             "ready"
         }
@@ -306,35 +303,20 @@ pub async fn start(cx: &CallContext, cwd: &str, background: bool) -> Result<Repl
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
-    let existing = take_live(&id, cx);
-    let mut session = match existing {
+    let session = match take_live(&id, cx) {
         Some(session) => session,
-        None if background => launch(cx, owner, dir, true).await?,
-        None => launch_foreground(cx, owner, dir).await?,
+        None => {
+            // Build leases end with the call. Even a low-priority preheat must
+            // answer its startup ping before the lease can be released.
+            vis_lang::acquire_build(cx, !background).await?;
+            let session = launch(cx, owner, dir, background).await?;
+            vis_lang::release_build(cx).await?;
+            session
+        }
     };
-    if !background && session.warming {
-        await_startup(cx, &mut session).await?;
-    }
-    let detail = if session.warming {
-        "warming"
-    } else {
-        "running"
-    };
-    let result = session_of(&session, true, detail);
+    let result = session_of(&session, true, "running");
     SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
     Ok(result)
-}
-
-async fn launch_foreground(
-    cx: &CallContext,
-    owner: String,
-    dir: PathBuf,
-) -> Result<Session, Error> {
-    vis_lang::acquire_build(cx, true).await?;
-    let mut session = launch(cx, owner, dir, false).await?;
-    await_startup(cx, &mut session).await?;
-    vis_lang::release_build(cx).await?;
-    Ok(session)
 }
 
 async fn launch(
@@ -382,7 +364,8 @@ async fn launch(
             return Err(closed(&format!("{e}\n{logs}")));
         }
     };
-    Ok(Session {
+    let covered = snapshot.complete && crate::affected::covers_project(cx, &dir).await?;
+    let mut session = Session {
         channel,
         imports: Default::default(),
         handle: Some(started.detach()),
@@ -390,9 +373,10 @@ async fn launch(
         owner,
         cmd: vec![exe, DRIVER_ARG.to_owned()],
         stuck: false,
-        warming: true,
-        revision: snapshot.complete.then_some(snapshot.revision),
-    })
+        revision: covered.then_some(snapshot.revision),
+    };
+    await_startup(cx, &mut session).await?;
+    Ok(session)
 }
 
 /// How long the REPL may stay idle.
@@ -415,7 +399,6 @@ async fn await_startup(cx: &CallContext, session: &mut Session) -> Result<(), Er
         }
         return Err(errors::failed("Rust REPL startup timed out"));
     }
-    session.warming = false;
     Ok(())
 }
 
@@ -450,19 +433,12 @@ pub async fn status(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
     let Some(mut session) = found else {
         return Ok(idle_session(&owner, &dir, "not running"));
     };
-    let limit = if session.warming {
-        Duration::from_millis(25)
-    } else {
-        STATUS_LIMIT
-    };
-    let pong = session.talk(cx, Request::Ping, limit).await;
+    let pong = session.talk(cx, Request::Ping, STATUS_LIMIT).await;
     let detail = match pong {
         Ok(Some(_)) => {
             session.stuck = false;
-            session.warming = false;
             "running"
         }
-        Ok(None) if session.warming => "warming",
         Ok(None) => {
             session.stuck = true;
             BUSY
@@ -502,12 +478,14 @@ pub async fn stop(cx: &CallContext, cwd: &str) -> Result<ReplSession, Error> {
 pub struct RefreshResult {
     session: ReplSession,
     revision: String,
+    complete: bool,
     restart_required: bool,
     restarted: bool,
 }
 
 fn needs_restart(revision: Option<&str>, snapshot: &vis_lang::Affected) -> bool {
-    !snapshot.complete || revision != Some(snapshot.revision.as_str())
+    revision
+        .is_some_and(|r| !snapshot.complete || r != snapshot.revision || !snapshot.paths.is_empty())
 }
 
 /// Keep bindings if the revision is unchanged. Only restart with consent.
@@ -515,7 +493,15 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
-    let snapshot = vis_lang::affected(cx).await?;
+    let previous =
+        SESSIONS.with(|sessions| sessions.borrow().get(&id).and_then(|s| s.revision.clone()));
+    let mut snapshot = match previous.as_deref() {
+        Some(revision) => vis_lang::affected_since(cx, revision).await?,
+        None => vis_lang::affected(cx).await?,
+    };
+    if previous.is_none() {
+        snapshot.complete = false;
+    }
     // Leave the driver in the map while waiting for the host build slot. A
     // cancelled refresh must not accidentally drop the live session.
     let status = SESSIONS.with(|sessions| {
@@ -528,8 +514,8 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
         let stale = needs_restart(session.revision.as_deref(), &snapshot);
         let detail = if stale {
             "Refresh requires a restart: rs.repl_refresh(restart=True) discards all bindings."
-        } else if session.warming {
-            "warming"
+        } else if !snapshot.complete {
+            "Cannot verify checkout freshness; bindings kept. restart=True discards them."
         } else {
             "unchanged; bindings kept"
         };
@@ -539,14 +525,16 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
         return Ok(RefreshResult {
             session: idle_session(&owner, &dir, "not running"),
             revision: snapshot.revision,
+            complete: false,
             restart_required: false,
             restarted: false,
         });
     };
-    if !(restart && restart_required) {
+    if !restart || (!restart_required && snapshot.complete) {
         return Ok(RefreshResult {
             session,
             revision: snapshot.revision,
+            complete: snapshot.complete,
             restart_required,
             restarted: false,
         });
@@ -557,10 +545,12 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
     {
         handle.attach(cx).cancel().await?;
     }
-    let session = launch_foreground(cx, owner, dir).await?;
+    let session = launch(cx, owner, dir, false).await?;
+    vis_lang::release_build(cx).await?;
     let answer = RefreshResult {
         session: session_of(&session, true, "restarted; previous bindings discarded"),
         revision: session.revision.clone().unwrap_or_default(),
+        complete: session.revision.is_some(),
         restart_required: false,
         restarted: true,
     };
@@ -582,78 +572,99 @@ pub async fn eval(
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
     let _lease = Lease::acquire(&id)?;
-    let existing = take_live(&id, cx);
-    let mut session = match existing {
+    // Keep an existing session in the map until the queue admits this call.
+    vis_lang::acquire_build(cx, true).await?;
+    let mut session = match take_live(&id, cx) {
         Some(session) => session,
-        None => launch_foreground(cx, owner, dir).await?,
+        None => launch(cx, owner, dir, false).await?,
     };
-    if session.warming {
-        await_startup(cx, &mut session).await?;
-    }
     if !session.is_alive(cx) {
         return Err(gone());
     }
-    if session.stuck {
+    let answer = evaluate(cx, &mut session, code, timeout_ms).await;
+    if session.handle.is_some() {
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
+    }
+    answer
+}
+
+async fn evaluate(
+    cx: &CallContext,
+    session: &mut Session,
+    code: &str,
+    timeout_ms: u64,
+) -> Result<ReplResult, Error> {
+    if session.stuck {
         return Err(errors::failed(BUSY));
     }
-    let (source, added) = match session.imports.prepare(cx, &session.cwd, code).await {
-        Ok(prepared) => prepared,
-        Err(error) => {
-            SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-            return Err(error);
-        }
-    };
-    let request = Request::Eval(source);
+    let (source, added) = session.imports.prepare(cx, &session.cwd, code).await?;
+    let (deps, body) = dependency_prefix(&source);
     let began = Instant::now();
     let limit = Duration::from_millis(timeout_ms.max(1));
-    let answer = match session.talk(cx, request, limit).await {
-        Ok(Some(answer)) => answer,
-        Ok(None) => {
-            let said = format!("Rust eval timed out after {timeout_ms}ms");
-            let stopped = session.channel.interrupt();
-            let pong = if stopped {
-                session
-                    .talk(cx, Request::Ping, INTERRUPT_GRACE)
-                    .await
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
-            if pong.is_some() {
-                session.stuck = false;
-                let answer = result_of(
-                    &session,
-                    &Reply::failed(format!(
-                        "{said}. The REPL answers again. Interrupting Rust may discard earlier bindings."
-                    )),
-                    code,
-                    began,
-                );
-                SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-                return Ok(answer);
-            }
-            session.stuck = true;
-            let answer = result_of(
-                &session,
-                &Reply::failed(format!(
-                    "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state."
-                )),
-                code,
-                began,
-            );
-            SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-            return Ok(answer);
+    if !deps.is_empty() {
+        // Force evcxr to compile the new dependencies in a separate request.
+        // Never run the user's expression under the checkout-wide build lease.
+        let answer = execute(cx, session, format!("{deps}\n()"), limit).await?;
+        if !answer.error.is_empty() {
+            return Ok(result_of(session, &answer, code, began));
         }
-        Err(error) => return Err(error),
-    };
-    if answer.error.is_empty() {
-        session.imports.committed(code, added);
+        session.imports.committed(deps, added);
+        if body.trim().is_empty() {
+            return Ok(result_of(session, &answer, code, began));
+        }
     }
-    let answer = result_of(&session, &answer, code, began);
-    SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
-    Ok(answer)
+    vis_lang::release_build(cx).await?;
+    let remaining = limit
+        .checked_sub(began.elapsed())
+        .ok_or_else(|| errors::failed("Rust eval timed out loading dependencies"))?;
+    let answer = execute(cx, session, body.into(), remaining).await?;
+    if answer.error.is_empty() {
+        session.imports.committed(body, Vec::new());
+    }
+    Ok(result_of(session, &answer, code, began))
+}
+
+fn dependency_prefix(source: &str) -> (&str, &str) {
+    let mut offset = 0;
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if !trimmed.is_empty() && !trimmed.starts_with(":dep ") {
+            break;
+        }
+        offset += line.len();
+    }
+    let (deps, body) = source.split_at(offset);
+    if deps.trim().is_empty() {
+        ("", source)
+    } else {
+        (deps, body)
+    }
+}
+
+async fn execute(
+    cx: &CallContext,
+    session: &mut Session,
+    source: String,
+    limit: Duration,
+) -> Result<Reply, Error> {
+    if let Some(answer) = session.talk(cx, Request::Eval(source), limit).await? {
+        return Ok(answer);
+    }
+    let said = format!("Rust eval timed out after {}ms", limit.as_millis());
+    if session.channel.interrupt()
+        && session
+            .talk(cx, Request::Ping, INTERRUPT_GRACE)
+            .await?
+            .is_some()
+    {
+        return Ok(Reply::failed(format!(
+            "{said}. The REPL answers again. Interrupting Rust may discard earlier bindings."
+        )));
+    }
+    session.stuck = true;
+    Ok(Reply::failed(format!(
+        "{said}, and the code did not stop. It can wait in a blocking call. The REPL is busy until the code ends. Call rs.repl_stop() to end it, and lose its state."
+    )))
 }
 
 /// One driver answer as a `ReplResult`. Keep the code that ran.
@@ -676,6 +687,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn lease_only_covers_dependency_commands() {
+        let deps = "\n:dep a = \"1\"\n:dep b = \"2\"\n";
+        let body = "loop {}\n:dep c";
+        assert_eq!(dependency_prefix(&format!("{deps}{body}")), (deps, body));
+        assert_eq!(dependency_prefix(body), ("", body));
+    }
+
+    #[test]
     fn only_a_known_unchanged_revision_can_keep_fresh_bindings() {
         let mut snapshot = vis_lang::Affected {
             revision: "a".into(),
@@ -684,9 +703,15 @@ mod tests {
         };
         assert!(!needs_restart(Some("a"), &snapshot));
         assert!(needs_restart(Some("b"), &snapshot));
-        assert!(needs_restart(None, &snapshot));
+        snapshot.paths.push("src/lib.rs".into());
+        assert!(needs_restart(Some("a"), &snapshot));
+        snapshot.paths.clear();
         snapshot.complete = false;
         assert!(needs_restart(Some("a"), &snapshot));
+        assert!(
+            !needs_restart(None, &snapshot),
+            "restarting cannot repair missing coverage"
+        );
     }
 
     #[test]

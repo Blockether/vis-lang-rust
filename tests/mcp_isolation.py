@@ -60,7 +60,7 @@ def probe(lang, a, b):
         start = time.perf_counter()
         if lang == 'rs' and run is a:
             run("""warm = await rs.repl_start(background=True)
-assert warm['detail'] == 'warming', warm
+assert warm['state'] == 'ready', warm
 assert (await rs.repl_status())['id'] == warm['id']
 print('PASS')""")
         elif lang != 'rs':
@@ -225,6 +225,26 @@ print('PASS')""")
     b("""r = await rs.repl_eval(code='marker')
 assert r['value'] == '7', r
 print('PASS')""")
+    # Commit an undeclared edge. Only base changes after this commit.
+    (project / 'other/src/lib.rs').write_text('include!("../../base/src/lib.rs");\n#[test] fn hidden() { assert!(value()); }')
+    (project / 'base/src/lib.rs').write_text('pub fn value() -> bool { true }')
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'hidden dependency')
+    a("""stale = await rs.repl_refresh()
+assert stale['restart_required'], stale
+print('PASS')""")
+    (project / 'base/src/lib.rs').write_text('pub fn value() -> bool { false }')
+    b("""scope = await rs.affected()
+assert scope['workspace'], scope
+tests = await rs.run_tests(affected=True)
+assert not tests['is_passed'] and tests['failed'] == 1, tests
+print('PASS')""")
+    lock = project / 'Cargo.lock'
+    lock.unlink()
+    b("""scope = await rs.affected()
+assert scope['workspace'], scope
+print('PASS')""")
+    assert not lock.exists()
     print('affected scope and refresh consent passed across Rust sessions', flush=True)
 
 

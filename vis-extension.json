@@ -1119,6 +1119,9 @@
           ],
           "result": {
             "properties": {
+              "complete": {
+                "type": "boolean"
+              },
               "restart_required": {
                 "type": "boolean"
               },
@@ -1135,6 +1138,7 @@
             "required": [
               "session",
               "revision",
+              "complete",
               "restart_required",
               "restarted"
             ],
@@ -1147,12 +1151,12 @@
             "label": "Start Rust REPL",
             "presenter": "generic"
           },
-          "doc": "Start a Rust REPL for this session and directory, or keep the current one. Set background to warm it while doing other work.",
+          "doc": "Start a Rust REPL for this session and directory, or keep the current one. Set background for a low-priority preheat. Both modes wait for readiness.",
           "id": "repl_start",
           "parameters": [
             {
               "default": false,
-              "doc": "Warm the compiler in parallel with other work. Eval waits for readiness.",
+              "doc": "Request a low-priority compiler preheat and wait until ready.",
               "name": "background",
               "required": false,
               "type": "boolean"

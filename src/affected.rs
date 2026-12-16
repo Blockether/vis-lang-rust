@@ -9,6 +9,15 @@ use std::{
 use vis_extension::{CallContext, Error, ExtensionArgs, HandlerFuture, Tool, schemars};
 use vis_lang::{Affected, run};
 
+const METADATA: [&str; 6] = [
+    "cargo",
+    "metadata",
+    "--format-version=1",
+    "--offline",
+    "--locked",
+    "--all-features",
+];
+
 #[derive(Debug, Default, Deserialize, ExtensionArgs)]
 struct Args {
     /// Crate or workspace directory, relative to the session root.
@@ -45,37 +54,100 @@ pub(crate) async fn plan(cx: &CallContext, cwd: &Path) -> Result<Plan, Error> {
     };
     if !plan.complete {
         plan.widen("The checkout snapshot is incomplete.");
-    } else if plan.paths.is_empty() {
-        plan.reason = "No changed paths; Cargo was not run.";
-    } else {
-        let root = directory(cx, "").await?;
-        let root = root.canonicalize().unwrap_or(root);
-        let result = run(
-            cx,
-            [
-                "cargo",
-                "metadata",
-                "--format-version=1",
-                "--offline",
-                "--all-features",
-            ],
-        )
-        .cwd(cwd)
-        .await?;
-        let scope = result
-            .is_ok()
-            .then(|| serde_json::from_str::<Value>(&result.out).ok())
-            .flatten();
-        match scope
-            .as_ref()
-            .and_then(|meta| packages(meta, &root, &plan.paths))
-        {
+        return Ok(plan);
+    }
+    let root = directory(cx, "").await?.canonicalize()?;
+    let scope = metadata(cx, cwd).await?;
+    match scope.filter(|meta| covered(meta, &root)) {
+        None => {
+            plan.complete = false;
+            plan.widen("Cannot verify the whole workspace within this session using locked offline Cargo metadata.");
+        }
+        Some(_) if plan.paths.is_empty() => plan.reason = "No changed paths; tests were not run.",
+        Some(meta) => match packages(&meta, &root, &plan.paths) {
             Some(packages) if !packages.is_empty() => plan.packages = packages,
             Some(_) => plan.widen("No workspace members matched the changed paths."),
             None => plan.widen("Cargo could not safely narrow the changed paths to packages."),
-        }
+        },
     }
     Ok(plan)
+}
+
+async fn metadata(cx: &CallContext, cwd: &Path) -> Result<Option<Value>, Error> {
+    let result = run(cx, METADATA).cwd(cwd).await?;
+    Ok(result
+        .is_ok()
+        .then(|| serde_json::from_str(&result.out).ok())
+        .flatten())
+}
+
+pub(crate) async fn covers_project(cx: &CallContext, cwd: &Path) -> Result<bool, Error> {
+    let root = directory(cx, "").await?.canonicalize()?;
+    if !cwd.starts_with(&root) {
+        return Ok(false);
+    }
+    if !cwd.join("Cargo.toml").is_file() {
+        return Ok(true);
+    }
+    Ok(metadata(cx, cwd)
+        .await?
+        .is_some_and(|meta| covered(&meta, &root)))
+}
+
+fn covered(meta: &Value, root: &Path) -> bool {
+    let inside = |v: &Value| v.as_str().is_some_and(|s| Path::new(s).starts_with(root));
+    inside(&meta["workspace_root"])
+        && meta["packages"].as_array().is_some_and(|pkgs| {
+            pkgs.iter()
+                .all(|pkg| !pkg["source"].is_null() || inside(&pkg["manifest_path"]))
+        })
+}
+
+const SOURCES: [&str; 4] = ["src", "tests", "examples", "benches"];
+
+// Cargo does not record inputs pulled in by macros, custom targets or #[path].
+// Only omit packages whose sources we can inspect within a bounded walk.
+fn conventional(pkg: &Value, dir: &Path, budget: &mut u64) -> Option<()> {
+    let mut pending = BTreeSet::new();
+    for target in pkg["targets"].as_array()? {
+        let source = Path::new(target["src_path"].as_str()?)
+            .strip_prefix(dir)
+            .ok()?;
+        let prefix = SOURCES.iter().find(|p| source.starts_with(p))?;
+        if source.extension()? != "rs"
+            || source
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+            || target["kind"]
+                .as_array()?
+                .iter()
+                .any(|k| k == "custom-build" || k == "proc-macro")
+        {
+            return None;
+        }
+        pending.insert(dir.join(prefix));
+    }
+    while let Some(path) = pending.pop_first() {
+        let attr = path.symlink_metadata().ok()?;
+        *budget = budget.checked_sub(1024)?;
+        if attr.is_dir() {
+            for entry in path.read_dir().ok()? {
+                pending.insert(entry.ok()?.path());
+            }
+        } else if !attr.is_file() {
+            return None;
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            *budget = budget.checked_sub(attr.len())?;
+            let code = std::fs::read_to_string(path).ok()?;
+            if ["include", "path", "../", "..\\"]
+                .iter()
+                .any(|pattern| code.contains(pattern))
+            {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 impl Plan {
@@ -87,6 +159,9 @@ impl Plan {
 
 /// Resolve all features so optional, dev and target-specific local edges all count.
 fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> {
+    if !covered(meta, root) {
+        return None;
+    }
     let members = meta["workspace_members"]
         .as_array()?
         .iter()
@@ -115,9 +190,7 @@ fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> 
         // scripts, Cargo input and former package directories can affect any member.
         if *dir == workspace_root
             || relative.extension()?.to_str()? != "rs"
-            || !["src", "tests", "examples", "benches"]
-                .iter()
-                .any(|prefix| relative.starts_with(prefix))
+            || !SOURCES.iter().any(|prefix| relative.starts_with(prefix))
         {
             return None;
         }
@@ -141,6 +214,16 @@ fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> 
             if marked.insert(dependent) {
                 queue.push(dependent);
             }
+        }
+    }
+    let mut budget = 32 * 1024 * 1024;
+    for pkg in meta["packages"].as_array()? {
+        if pkg["source"].is_null() && !marked.contains(pkg["id"].as_str()?) {
+            conventional(
+                pkg,
+                Path::new(pkg["manifest_path"].as_str()?).parent()?,
+                &mut budget,
+            )?;
         }
     }
     Some(
@@ -184,6 +267,75 @@ impl Tool for ToolImpl {
 mod tests {
     use super::*;
 
+    #[test]
+    fn workspace_above_session_is_not_covered() {
+        assert_eq!(
+            packages(&graph(), Path::new("/r/a"), &["src/lib.rs".into()]),
+            None
+        );
+    }
+
+    #[test]
+    fn planning_leaves_lockfile_absent_and_rejects_cross_package_inputs() {
+        use std::{fs, process::Command};
+        let root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("vis-affected-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        fs::write(
+            root.join("Cargo.toml"),
+            "[workspace]\nresolver='3'\nmembers=['a','b']",
+        )
+        .unwrap();
+        for name in ["a", "b"] {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(
+                dir.join("Cargo.toml"),
+                format!("[package]\nname='{name}'\nversion='0.1.0'"),
+            )
+            .unwrap();
+            fs::write(dir.join("src/lib.rs"), "pub fn value() {}").unwrap();
+        }
+        let metadata = || {
+            Command::new(METADATA[0])
+                .args(&METADATA[1..])
+                .current_dir(&root)
+                .output()
+                .unwrap()
+        };
+        metadata();
+        let wrote_lock = root.join("Cargo.lock").exists();
+        assert!(
+            Command::new("cargo")
+                .args(["generate-lockfile", "--offline"])
+                .current_dir(&root)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let meta = serde_json::from_slice(&metadata().stdout).unwrap();
+        let scope = || packages(&meta, &root, &["a/src/lib.rs".into()]);
+        assert_eq!(scope().unwrap(), ["a"]);
+        fs::write(
+            root.join("b/src/lib.rs"),
+            r#"include!("../../a/src/lib.rs");"#,
+        )
+        .unwrap();
+        let include_scope = scope();
+        fs::write(
+            root.join("b/src/lib.rs"),
+            r#"#[path="../../a/src/lib.rs"] mod other;"#,
+        )
+        .unwrap();
+        let path_scope = scope();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(!wrote_lock);
+        assert_eq!(include_scope, None);
+        assert_eq!(path_scope, None);
+    }
+
     fn graph() -> Value {
         let pkgs = [
             ("a", "/r/a"),
@@ -192,7 +344,7 @@ mod tests {
             ("independent", "/r/other"),
         ];
         json!({"workspace_root":"/r", "workspace_members":["a","c","independent"],
-            "packages":pkgs.map(|(name,dir)| json!({"name":name,"id":name,"manifest_path":format!("{dir}/Cargo.toml"),"source":null})),
+            "packages":pkgs.map(|(name,dir)| json!({"name":name,"id":name,"manifest_path":format!("{dir}/Cargo.toml"),"source":null,"targets":[]})),
             "resolve":{"nodes":[
                 {"id":"a","dependencies":[]},{"id":"b","dependencies":["a"]},
                 {"id":"c","dependencies":["b"]},{"id":"independent","dependencies":[]}

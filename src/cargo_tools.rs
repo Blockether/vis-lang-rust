@@ -204,11 +204,17 @@ impl Tool for TestTool {
             }
             let done = run(cx, argv).cwd(cwd).await?;
             vis_lang::release_build(cx).await?;
-            let current = vis_lang::affected(cx).await?;
+            let current = vis_lang::affected_since(cx, &plan.revision).await?;
             let mut result = test_result(&done);
-            let note = if current.revision != plan.revision || current.complete != plan.complete {
+            let note = if !plan.complete || !current.complete {
+                result.is_passed = false;
+                "Cannot verify checkout stability. Run workspace tests explicitly."
+            } else if current.revision != plan.revision || !current.paths.is_empty() {
                 result.is_passed = false;
                 "Checkout changed during the test run; rerun affected tests."
+            } else if result.total == 0 {
+                result.is_passed = false;
+                "No tests ran."
             } else {
                 plan.reason
             };
