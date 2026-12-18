@@ -42,7 +42,7 @@ files relative to `cwd`. Only `.rs` files are accepted. The result
 reports whether files were written in `is_written`.
 
 `rs.affected()` lists changed paths, revision, sequence and affected workspace
-packages. `rs.watch_changes(since=revision, wait_ms=30000)` waits for changes
+packages. `rs.watch_changes(since=revision, timeout=30)` waits for changes
 without holding a build slot. `rs.run_tests(affected=True)` tests those packages and their
 reverse dependencies. An incomplete snapshot or unknown scope selects the
 workspace. Planning uses locked, offline Cargo metadata and never creates a

@@ -1039,12 +1039,12 @@
             },
             {
               "default": null,
-              "doc": "Milliseconds to wait for the answer.",
-              "name": "timeout_ms",
+              "doc": "Seconds to wait for the answer.",
+              "name": "timeout",
               "required": false,
               "type": [
-                "integer",
-                "null"
+                "null",
+                "number"
               ]
             }
           ],
@@ -1551,11 +1551,11 @@
               "type": "string"
             },
             {
-              "default": 0,
-              "doc": "Wait up to 30000 ms. Zero polls once.",
-              "name": "wait_ms",
+              "default": 0.0,
+              "doc": "Seconds to wait, up to 30. Zero polls once.",
+              "name": "timeout",
               "required": false,
-              "type": "integer"
+              "type": "number"
             }
           ],
           "result": {
@@ -1665,6 +1665,7 @@
       }
     ]
   },
+  "prompt": "Use rs.repl_eval directly. For a low-priority preheat use rs.repl_start(background=True); it returns while the compiler warms. Bindings persist in this session. Use rs.workspace for Cargo members and rs.affected for changed packages. Use rs.run_tests(affected=True) to test changed packages and their dependents. rs.repl_refresh reports checkout freshness and preserves bindings by default. Library paths load on demand. Use rs.check for type and lint diagnostics, rs.run_tests for tests and rs.build to compile. Use rs.format to write named .rs files, dry=True to preview, or source to format text in memory. Print results directly. Rust projects warm automatically. Stop with rs.repl_stop.",
   "skills": [],
   "tools": [],
   "version": "0.4.0"

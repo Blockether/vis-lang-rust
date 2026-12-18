@@ -244,9 +244,9 @@ fn packages(meta: &Value, root: &Path, paths: &[String]) -> Option<Vec<String>> 
 struct WatchArgs {
     /// Opaque revision returned by affected or watch_changes.
     since: String,
-    /// Wait up to 30000 ms. Zero polls once.
+    /// Seconds to wait, up to 30. Zero polls once.
     #[serde(default)]
-    wait_ms: u32,
+    timeout: f64,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -255,6 +255,13 @@ struct Changes {
     sequence: u64,
     paths: Vec<String>,
     complete: bool,
+}
+
+/// Read a watch timeout in seconds, capped at 30.
+fn wait(seconds: f64) -> vis_extension::Result<std::time::Duration> {
+    std::time::Duration::try_from_secs_f64(seconds.min(30.0)).map_err(|_| {
+        vis_extension::Error::fault("rust", "timeout must be zero or more seconds", None)
+    })
 }
 
 pub struct WatchTool;
@@ -281,7 +288,7 @@ impl Tool for WatchTool {
                 sequence,
                 paths,
                 complete,
-            } = vis_lang::wait_for_changes(cx, &args.since, args.wait_ms).await?;
+            } = vis_lang::wait_for_changes(cx, &args.since, wait(args.timeout)?).await?;
             crate::encoded(Changes {
                 revision,
                 sequence,

@@ -274,7 +274,7 @@ print('PASS')""")
     (project / 'base/src/lib.rs').write_text('pub fn value() -> bool { true }')
     git('add', '.')
     git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'hidden dependency')
-    b("""changes = await rs.watch_changes(since=scope['revision'], wait_ms=0)
+    b("""changes = await rs.watch_changes(since=scope['revision'], timeout=0)
 assert changes['sequence'] > scope['sequence'], changes
 print('PASS')""")
     a("""stale = await rs.repl_refresh()

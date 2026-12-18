@@ -632,13 +632,13 @@ pub async fn refresh(cx: &CallContext, cwd: &str, restart: bool) -> Result<Refre
 /// Evaluate `code` in the live driver, keeping its state between calls.
 ///
 /// # Errors
-/// The driver failed, the eval passed `timeout_ms`, or the host
+/// The driver failed, the eval passed `limit`, or the host
 /// refused a step.
 pub async fn eval(
     cx: &CallContext,
     cwd: &str,
     code: &str,
-    timeout_ms: u64,
+    limit: Duration,
 ) -> Result<ReplResult, Error> {
     let (owner, dir) = directories(cx, cwd).await?;
     let id = id_of(&owner, &dir);
@@ -655,7 +655,7 @@ pub async fn eval(
     if session.warmup.is_some() {
         await_startup(cx, &mut session).await?;
     }
-    let answer = evaluate(cx, &mut session, code, timeout_ms).await;
+    let answer = evaluate(cx, &mut session, code, limit).await;
     if session.handle.is_some() {
         SESSIONS.with(|sessions| sessions.borrow_mut().insert(id, session));
     }
@@ -666,7 +666,7 @@ async fn evaluate(
     cx: &CallContext,
     session: &mut Session,
     code: &str,
-    timeout_ms: u64,
+    limit: Duration,
 ) -> Result<ReplResult, Error> {
     let previous = session.revision.as_deref();
     let snapshot = checkout(cx, previous).await?;
@@ -675,7 +675,7 @@ async fn evaluate(
         Freshness::Changed => "Checkout changed since REPL startup; existing bindings kept.\n",
         Freshness::Unknown => "Checkout freshness unknown; existing bindings kept.\n",
     };
-    let mut result = run_code(cx, session, code, timeout_ms).await?;
+    let mut result = run_code(cx, session, code, limit).await?;
     result.output.insert_str(0, note);
     Ok(result)
 }
@@ -684,7 +684,7 @@ async fn run_code(
     cx: &CallContext,
     session: &mut Session,
     code: &str,
-    timeout_ms: u64,
+    limit: Duration,
 ) -> Result<ReplResult, Error> {
     if session.stuck {
         return Err(errors::failed(BUSY));
@@ -692,7 +692,6 @@ async fn run_code(
     let (source, added) = session.imports.prepare(cx, &session.cwd, code).await?;
     let (deps, body) = dependency_prefix(&source);
     let began = Instant::now();
-    let limit = Duration::from_millis(timeout_ms.max(1));
     if !deps.is_empty() {
         // Force evcxr to compile the new dependencies in a separate request.
         // Never run the user's expression under the checkout-wide build lease.
