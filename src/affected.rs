@@ -340,10 +340,15 @@ mod tests {
     #[test]
     fn planning_leaves_lockfile_absent_and_rejects_cross_package_inputs() {
         use std::{fs, process::Command};
-        let root = std::env::temp_dir()
-            .canonicalize()
-            .unwrap()
-            .join(format!("vis-affected-{}", std::process::id()));
+        // Resolve macOS /var to /private/var as Cargo does. On Windows canonicalize
+        // adds a \\?\ prefix that Cargo metadata paths do not carry.
+        let temp = std::env::temp_dir();
+        let temp = if cfg!(windows) {
+            temp
+        } else {
+            temp.canonicalize().unwrap()
+        };
+        let root = temp.join(format!("vis-affected-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         fs::write(
             root.join("Cargo.toml"),
